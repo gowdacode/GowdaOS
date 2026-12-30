@@ -75,10 +75,10 @@ jobs:
           sudo mkdir -p /mnt/gowda-root/boot && sudo mount "${LOOP}p2" /mnt/gowda-root/boot
           sudo cp /tmp/build/bzImage /mnt/gowda-root/boot/bzImage
           sudo mkdir -p /mnt/gowda-root/boot/grub
-          ROOT_UUID=$(sudo blkid -s UUID -o value "${LOOP}p3")
-          printf 'set timeout=5\nset default=0\nmenuentry "Gowda OS Desktop" {\n    linux /boot/bzImage root=UUID=%s rw rootwait quiet\n}\n' "$ROOT_UUID" | sudo tee /mnt/gowda-root/boot/grub/grub.cfg > /dev/null
+          ROOT_PARTUUID=$(sudo blkid -s PARTUUID -o value "${LOOP}p3")
           sudo grub-install --target=i386-pc --boot-directory=/mnt/gowda-root/boot "$LOOP"
           sudo grub-install --target=x86_64-efi --efi-directory=/mnt/gowda-root/boot --boot-directory=/mnt/gowda-root/boot --removable --no-nvram
+          printf 'set timeout=3\nset default=0\nmenuentry "Gowda OS Desktop" {\n    search --no-floppy --set=root --file /bzImage\n    linux /bzImage root=PARTUUID=%s rw rootwait quiet\n}\n' "$ROOT_PARTUUID" | sudo tee /mnt/gowda-root/boot/grub/grub.cfg /mnt/gowda-root/boot/EFI/BOOT/grub.cfg > /dev/null
 
           ALPINE_FILE=$(curl -fsSL https://dl-cdn.alpinelinux.org/alpine/latest-stable/releases/x86_64/latest-releases.yaml | grep -m1 'alpine-minirootfs-.*-x86_64.tar.gz' | awk '{print $2}')
           wget -q "https://dl-cdn.alpinelinux.org/alpine/latest-stable/releases/x86_64/$ALPINE_FILE" -O alpine.tar.gz
@@ -188,9 +188,9 @@ jobs:
           sudo mkdir -p /mnt/gowda-root/boot && sudo mount "${LOOP}p1" /mnt/gowda-root/boot
           sudo cp /tmp/build/Image-arm64 /mnt/gowda-root/boot/Image
           sudo mkdir -p /mnt/gowda-root/boot/grub
-          ROOT_UUID=$(sudo blkid -s UUID -o value "${LOOP}p2")
-          printf 'set timeout=5\nset default=0\nmenuentry "Gowda OS Desktop (ARM64)" {\n    linux /boot/Image root=UUID=%s rw rootwait quiet\n}\n' "$ROOT_UUID" | sudo tee /mnt/gowda-root/boot/grub/grub.cfg > /dev/null
+          ROOT_PARTUUID=$(sudo blkid -s PARTUUID -o value "${LOOP}p2")
           sudo grub-install --target=arm64-efi --efi-directory=/mnt/gowda-root/boot --boot-directory=/mnt/gowda-root/boot --removable --no-nvram
+          printf 'set timeout=3\nset default=0\nmenuentry "Gowda OS Desktop (ARM64)" {\n    search --no-floppy --set=root --file /Image\n    linux /Image root=PARTUUID=%s rw rootwait quiet\n}\n' "$ROOT_PARTUUID" | sudo tee /mnt/gowda-root/boot/grub/grub.cfg /mnt/gowda-root/boot/EFI/BOOT/grub.cfg > /dev/null
 
           ALPINE_FILE=$(curl -fsSL https://dl-cdn.alpinelinux.org/alpine/latest-stable/releases/aarch64/latest-releases.yaml | grep -m1 'alpine-minirootfs-.*-aarch64.tar.gz' | awk '{print $2}')
           wget -q "https://dl-cdn.alpinelinux.org/alpine/latest-stable/releases/aarch64/$ALPINE_FILE" -O alpine.tar.gz
