@@ -127,7 +127,7 @@ jobs:
             mesa-dri-gallium xf86-video-fbdev xf86-video-vesa xf86-video-vmware \
             xf86-input-libinput xfce4 xfce4-terminal xfce4-taskmanager \
             xfce4-whiskermenu-plugin xfce4-docklike-plugin lightdm lightdm-gtk-greeter \
-            papirus-icon-theme font-dejavu font-noto curl ca-certificates dhcpcd sudo
+            papirus-icon-theme font-dejavu font-noto curl ca-certificates dhcpcd sudo parted e2fsprogs-extra util-linux zenity parted e2fsprogs-extra util-linux zenity
 
           echo "gowda" > /etc/hostname
           cat << 'OSREL' > /etc/os-release
@@ -259,6 +259,31 @@ jobs:
           sudo cp "${{ github.workspace }}/rootfs/usr/bin/gowda-update" /mnt/gowda-root/usr/bin/gowda-update
           sudo cp "${{ github.workspace }}/rootfs/usr/bin/gowda-rollback" /mnt/gowda-root/usr/bin/gowda-rollback
           sudo chmod +x /mnt/gowda-root/usr/bin/gowda-update /mnt/gowda-root/usr/bin/gowda-rollback
+          sudo cp "${{ github.workspace }}/rootfs/usr/bin/gowda-expand" /mnt/gowda-root/usr/bin/gowda-expand
+          sudo chmod +x /mnt/gowda-root/usr/bin/gowda-expand
+          sudo mkdir -p /mnt/gowda-root/etc/local.d
+          printf '#!/bin/sh\n/usr/bin/gowda-expand\n' | sudo tee /mnt/gowda-root/etc/local.d/gowda-expand.start > /dev/null
+          sudo chmod +x /mnt/gowda-root/etc/local.d/gowda-expand.start
+          sudo chroot /mnt/gowda-root rc-update add local default
+          sudo cp "${{ github.workspace }}/rootfs/usr/bin/gowda-storage-setup" /mnt/gowda-root/usr/bin/gowda-storage-setup
+          sudo chmod +x /mnt/gowda-root/usr/bin/gowda-storage-setup
+          sudo mkdir -p /mnt/gowda-root/etc/xdg/autostart /mnt/gowda-root/usr/share/applications
+          sudo tee /mnt/gowda-root/etc/xdg/autostart/gowda-storage-setup.desktop > /dev/null << 'AUTO'
+[Desktop Entry]
+Type=Application
+Name=Gowda Storage Setup
+Exec=/usr/bin/gowda-storage-setup
+OnlyShowIn=XFCE;
+AUTO
+          sudo tee /mnt/gowda-root/usr/share/applications/gowda-storage-setup.desktop > /dev/null << 'APP'
+[Desktop Entry]
+Type=Application
+Name=Gowda Storage Setup
+Comment=Choose how much disk space Gowda OS uses
+Exec=/usr/bin/gowda-storage-setup --menu
+Icon=drive-harddisk
+Categories=Settings;System;
+APP
           echo "0 * * * * /usr/bin/gowda-update >> /var/log/gowda-update.log 2>&1" | sudo tee /mnt/gowda-root/etc/crontabs/root
 
           sudo umount /mnt/gowda-root/dev /mnt/gowda-root/proc /mnt/gowda-root/sys

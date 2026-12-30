@@ -1,0 +1,20 @@
+#!/bin/sh
+# Automatically expands Gowda OS partition 3 to fill the entire USB/SSD/VM disk
+MARKER="/etc/.gowda-expanded"
+if [ "$1" != "--force" ] && [ -f "$MARKER" ]; then
+    exit 0
+fi
+
+ROOT_PART=$(findmnt -n -o SOURCE / 2>/dev/null)
+[ -z "$ROOT_PART" ] && exit 0
+
+case "$ROOT_PART" in
+    *nvme*|*mmcblk*) DISK=$(echo "$ROOT_PART" | sed 's/p[0-9]*$//'); PART_NUM=$(echo "$ROOT_PART" | sed 's/.*p//') ;;
+    *)               DISK=$(echo "$ROOT_PART" | sed 's/[0-9]*$//');  PART_NUM=$(echo "$ROOT_PART" | sed 's/[^0-9]*//g') ;;
+esac
+
+if [ -b "$DISK" ] && [ -n "$PART_NUM" ]; then
+    parted -s "$DISK" resizepart "$PART_NUM" 100% 2>/dev/null || true
+    resize2fs "$ROOT_PART" 2>/dev/null || true
+    touch "$MARKER"
+fi

@@ -1,0 +1,49 @@
+#!/bin/sh
+# Graphical first-boot storage picker for Gowda OS
+MARKER="$HOME/.config/.gowda-storage-done"
+if [ "$1" != "--menu" ] && [ -f "$MARKER" ]; then
+    exit 0
+fi
+
+ROOT_PART=$(findmnt -n -o SOURCE / 2>/dev/null)
+[ -z "$ROOT_PART" ] && exit 0
+
+case "$ROOT_PART" in
+    *nvme*|*mmcblk*) DISK=$(echo "$ROOT_PART" | sed 's/p[0-9]*$//'); PART_NUM=$(echo "$ROOT_PART" | sed 's/.*p//') ;;
+    *)               DISK=$(echo "$ROOT_PART" | sed 's/[0-9]*$//');  PART_NUM=$(echo "$ROOT_PART" | sed 's/[^0-9]*//g') ;;
+esac
+
+TOTAL_GB=$(lsblk -bdn -o SIZE "$DISK" 2>/dev/null | awk '{printf "%.1f", $1/1024/1024/1024}')
+CUR_GB=$(df -BG / | awk 'NR==2{print $2}')
+
+CHOICE=$(zenity --list --radiolist \
+    --title="Gowda OS — Storage Setup" \
+    --text="Drive detected: ${TOTAL_GB} GB (Gowda OS currently uses ${CUR_GB}).\nHow much space would you like to give Gowda OS?" \
+    --width=460 --height=330 \
+    --column="Pick" --column="Size" --column="Description" \
+    TRUE  "16G"  "16 GB (Good for light use)" \
+    FALSE "32G"  "32 GB (Recommended)" \
+    FALSE "64G"  "64 GB (Apps & large files)" \
+    FALSE "100%" "Use full drive (${TOTAL_GB} GB)" \
+    FALSE "KEEP" "Keep current size (${CUR_GB})" 2>/dev/null)
+
+# User clicked Cancel
+[ -z "$CHOICE" ] && exit 0
+
+mkdir -p "$HOME/.config"
+if [ "$CHOICE" = "KEEP" ]; then
+    touch "$MARKER"
+    exit 0
+fi
+
+if [ "$CHOICE" = "100%" ]; then
+    sudo parted -s "$DISK" resizepart "$PART_NUM" 100% 2>/dev/null
+else
+    sudo parted -s "$DISK" resizepart "$PART_NUM" "$CHOICE" 2>/dev/null
+fi
+
+sudo resize2fs "$ROOT_PART" 2>/dev/null
+touch "$MARKER"
+NEW_GB=$(df -BG / | awk 'NR==2{print $2}')
+zenity --info --title="Gowda OS — Storage Updated" \
+    --text="Gowda OS storage is now set to ${NEW_GB}!" --width=360 2>/dev/null
