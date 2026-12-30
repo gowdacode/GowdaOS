@@ -32,46 +32,31 @@ jobs:
           KERNEL_URL=$(echo "$RELEASE_JSON" | jq -r '.releases[] | select(.moniker=="longterm") | .source' | head -n 1)
           echo "version=$KERNEL_VER" >> $GITHUB_OUTPUT
           echo "url=$KERNEL_URL" >> $GITHUB_OUTPUT
-
           if [ "${{ github.event_name }}" = "schedule" ] && gh release view "v$KERNEL_VER" >/dev/null 2>&1; then
             echo "skip=true" >> $GITHUB_OUTPUT
           else
             echo "skip=false" >> $GITHUB_OUTPUT
           fi
 
-      - name: Compile Universal Linux Kernel (4K+ GPU, NVMe, USB, Wi-Fi, VMs)
+      - name: Compile Universal Linux Kernel
         if: steps.kernel.outputs.skip == 'false'
         run: |
           mkdir -p /tmp/build && cd /tmp/build
           wget -q "${{ steps.kernel.outputs.url }}" -O linux.tar.xz
-          tar -xf linux.tar.xz
-          cd linux-*
+          tar -xf linux.tar.xz && cd linux-*
           make defconfig
-          # 4K+ Display & VM + Real Laptop GPU drivers
-          ./scripts/config --enable CONFIG_DRM
-          ./scripts/config --enable CONFIG_DRM_FBDEV_EMULATION
-          ./scripts/config --enable CONFIG_DRM_VIRTIO_GPU
-          ./scripts/config --enable CONFIG_DRM_BOCHS
-          ./scripts/config --enable CONFIG_DRM_VMWGFX
-          ./scripts/config --enable CONFIG_DRM_SIMPLEDRM
-          ./scripts/config --enable CONFIG_DRM_I915
-          ./scripts/config --enable CONFIG_DRM_AMDGPU
-          # Storage & USB booting on real PCs
-          ./scripts/config --enable CONFIG_BLK_DEV_NVME
-          ./scripts/config --enable CONFIG_USB_STORAGE
-          ./scripts/config --enable CONFIG_USB_UAS
-          ./scripts/config --enable CONFIG_EFI
-          ./scripts/config --enable CONFIG_EFI_STUB
-          ./scripts/config --enable CONFIG_FB_EFI
-          # Wi-Fi & Audio essentials
-          ./scripts/config --enable CONFIG_WLAN
-          ./scripts/config --enable CONFIG_MAC80211
-          ./scripts/config --enable CONFIG_CFG80211
+          ./scripts/config --enable CONFIG_DRM --enable CONFIG_DRM_FBDEV_EMULATION
+          ./scripts/config --enable CONFIG_DRM_VIRTIO_GPU --enable CONFIG_DRM_BOCHS
+          ./scripts/config --enable CONFIG_DRM_VMWGFX --enable CONFIG_DRM_SIMPLEDRM
+          ./scripts/config --enable CONFIG_DRM_I915 --enable CONFIG_DRM_AMDGPU
+          ./scripts/config --enable CONFIG_BLK_DEV_NVME --enable CONFIG_USB_STORAGE --enable CONFIG_USB_UAS
+          ./scripts/config --enable CONFIG_EFI --enable CONFIG_EFI_STUB --enable CONFIG_FB_EFI
+          ./scripts/config --enable CONFIG_WLAN --enable CONFIG_MAC80211 --enable CONFIG_CFG80211
           make olddefconfig
           make -j$(nproc) bzImage
           cp arch/x86/boot/bzImage /tmp/build/bzImage
 
-      - name: Build Universal GPT Disk (BIOS + UEFI) with Gowda OS Desktop
+      - name: Build Universal GPT Disk with Gowda OS Desktop
         if: steps.kernel.outputs.skip == 'false'
         run: |
           cd /tmp/build
@@ -86,35 +71,18 @@ jobs:
           LOOP=$(sudo losetup -Pf --show gowda-universal.img)
           sudo mkfs.vfat -F 32 "${LOOP}p2"
           sudo mkfs.ext4 -F "${LOOP}p3"
-
-          sudo mkdir -p /mnt/gowda-root
-          sudo mount "${LOOP}p3" /mnt/gowda-root
-          sudo mkdir -p /mnt/gowda-root/boot
-          sudo mount "${LOOP}p2" /mnt/gowda-root/boot
-
-          # Install custom Linux Kernel & GRUB (both Legacy BIOS + Modern UEFI)
+          sudo mkdir -p /mnt/gowda-root && sudo mount "${LOOP}p3" /mnt/gowda-root
+          sudo mkdir -p /mnt/gowda-root/boot && sudo mount "${LOOP}p2" /mnt/gowda-root/boot
           sudo cp /tmp/build/bzImage /mnt/gowda-root/boot/bzImage
           sudo mkdir -p /mnt/gowda-root/boot/grub
           ROOT_UUID=$(sudo blkid -s UUID -o value "${LOOP}p3")
-          sudo tee /mnt/gowda-root/boot/grub/grub.cfg > /dev/null << GRUBCFG
-          set timeout=5
-          set default=0
-
-          menuentry "Gowda OS Desktop" {
-              linux /boot/bzImage root=UUID=${ROOT_UUID} rw rootwait quiet
-          }
-          GRUBCFG
-
+          printf 'set timeout=5\nset default=0\nmenuentry "Gowda OS Desktop" {\n    linux /boot/bzImage root=UUID=%s rw rootwait quiet\n}\n' "$ROOT_UUID" | sudo tee /mnt/gowda-root/boot/grub/grub.cfg > /dev/null
           sudo grub-install --target=i386-pc --boot-directory=/mnt/gowda-root/boot "$LOOP"
-          sudo grub-install --target=x86_64-efi --efi-directory=/mnt/gowda-root/boot \
-            --boot-directory=/mnt/gowda-root/boot --removable --no-nvram
+          sudo grub-install --target=x86_64-efi --efi-directory=/mnt/gowda-root/boot --boot-directory=/mnt/gowda-root/boot --removable --no-nvram
 
-          # Install desktop userland + real hardware firmware
-          ALPINE_FILE=$(curl -fsSL https://dl-cdn.alpinelinux.org/alpine/latest-stable/releases/x86_64/latest-releases.yaml \
-            | grep -m1 'alpine-minirootfs-.*-x86_64.tar.gz' | awk '{print $2}')
+          ALPINE_FILE=$(curl -fsSL https://dl-cdn.alpinelinux.org/alpine/latest-stable/releases/x86_64/latest-releases.yaml | grep -m1 'alpine-minirootfs-.*-x86_64.tar.gz' | awk '{print $2}')
           wget -q "https://dl-cdn.alpinelinux.org/alpine/latest-stable/releases/x86_64/$ALPINE_FILE" -O alpine.tar.gz
           sudo tar -xzf alpine.tar.gz -C /mnt/gowda-root
-
           sudo cp /etc/resolv.conf /mnt/gowda-root/etc/resolv.conf
           sudo mount --bind /dev /mnt/gowda-root/dev
           sudo mount -t proc proc /mnt/gowda-root/proc
@@ -123,184 +91,37 @@ jobs:
           sudo chroot /mnt/gowda-root /bin/sh -e << 'CHROOT'
           sed -i '/community/s/^#//' /etc/apk/repositories
           apk update
-          apk add alpine-base openrc eudev dbus linux-firmware xorg-server xrandr \
-            mesa-dri-gallium xf86-video-fbdev xf86-video-vesa xf86-video-vmware \
-            xf86-input-libinput xfce4 xfce4-terminal xfce4-taskmanager \
-            xfce4-whiskermenu-plugin xfce4-docklike-plugin lightdm lightdm-gtk-greeter \
-            papirus-icon-theme font-dejavu font-noto curl ca-certificates dhcpcd sudo parted e2fsprogs-extra util-linux zenity parted e2fsprogs-extra util-linux zenity
-
+          apk add alpine-base openrc eudev dbus linux-firmware xorg-server xrandr mesa-dri-gallium xf86-video-fbdev xf86-video-vesa xf86-video-vmware xf86-input-libinput xfce4 xfce4-terminal xfce4-taskmanager xfce4-whiskermenu-plugin xfce4-docklike-plugin lightdm lightdm-gtk-greeter papirus-icon-theme font-dejavu font-noto curl ca-certificates dhcpcd sudo parted e2fsprogs-extra util-linux zenity grub grub-bios grub-efi
           echo "gowda" > /etc/hostname
-          cat << 'OSREL' > /etc/os-release
-          NAME="Gowda OS"
-          ID=gowda
-          VERSION_ID="1.0"
-          PRETTY_NAME="Gowda OS Desktop"
-          OSREL
-
+          printf 'NAME="Gowda OS"\nID=gowda\nVERSION_ID="1.0"\nPRETTY_NAME="Gowda OS Desktop"\n' > /etc/os-release
           adduser -D -s /bin/sh Gowda
           echo "Gowda:Gowda@Linux" | chpasswd
-          addgroup Gowda wheel
-          addgroup Gowda video
-          addgroup Gowda input
+          addgroup Gowda wheel && addgroup Gowda video && addgroup Gowda input
           echo "%wheel ALL=(ALL:ALL) NOPASSWD: ALL" > /etc/sudoers.d/wheel
-
           mkdir -p /home/Gowda/.config/xfce4/xfconf/xfce-perchannel-xml
-
-          cat << 'XFWM' > /home/Gowda/.config/xfce4/xfconf/xfce-perchannel-xml/xfwm4.xml
-          <?xml version="1.0" encoding="UTF-8"?>
-          <channel name="xfwm4" version="1.0">
-            <property name="general" type="empty">
-              <property name="button_layout" type="string" value="CMH|O"/>
-              <property name="use_compositing" type="bool" value="true"/>
-              <property name="show_frame_shadow" type="bool" value="true"/>
-              <property name="tile_on_move" type="bool" value="true"/>
-              <property name="snap_to_border" type="bool" value="true"/>
-              <property name="snap_to_windows" type="bool" value="true"/>
-            </property>
-          </channel>
-          XFWM
-
-          cat << 'KEYS' > /home/Gowda/.config/xfce4/xfconf/xfce-perchannel-xml/xfce4-keyboard-shortcuts.xml
-          <?xml version="1.0" encoding="UTF-8"?>
-          <channel name="xfce4-keyboard-shortcuts" version="1.0">
-            <property name="xfwm4" type="empty">
-              <property name="custom" type="empty">
-                <property name="&lt;Super&gt;Left" type="string" value="tile_left_key"/>
-                <property name="&lt;Super&gt;Right" type="string" value="tile_right_key"/>
-                <property name="&lt;Super&gt;Up" type="string" value="maximize_window_key"/>
-                <property name="&lt;Super&gt;Down" type="string" value="hide_window_key"/>
-                <property name="override" type="bool" value="true"/>
-              </property>
-            </property>
-            <property name="commands" type="empty">
-              <property name="custom" type="empty">
-                <property name="&lt;Super&gt;space" type="string" value="xfce4-popup-whiskermenu"/>
-                <property name="&lt;Control&gt;&lt;Shift&gt;Escape" type="string" value="xfce4-taskmanager"/>
-                <property name="override" type="bool" value="true"/>
-              </property>
-            </property>
-          </channel>
-          KEYS
-
-          cat << 'PANEL' > /home/Gowda/.config/xfce4/xfconf/xfce-perchannel-xml/xfce4-panel.xml
-          <?xml version="1.0" encoding="UTF-8"?>
-          <channel name="xfce4-panel" version="1.0">
-            <property name="configver" type="int" value="2"/>
-            <property name="panels" type="array">
-              <value type="int" value="1"/>
-              <value type="int" value="2"/>
-              <property name="panel-1" type="empty">
-                <property name="position" type="string" value="p=6;x=0;y=0"/>
-                <property name="length" type="uint" value="100"/>
-                <property name="position-locked" type="bool" value="true"/>
-                <property name="size" type="uint" value="26"/>
-                <property name="plugin-ids" type="array">
-                  <value type="int" value="1"/>
-                  <value type="int" value="2"/>
-                  <value type="int" value="3"/>
-                  <value type="int" value="4"/>
-                </property>
-              </property>
-              <property name="panel-2" type="empty">
-                <property name="position" type="string" value="p=10;x=0;y=0"/>
-                <property name="length" type="uint" value="1"/>
-                <property name="length-adjust" type="bool" value="true"/>
-                <property name="position-locked" type="bool" value="true"/>
-                <property name="size" type="uint" value="52"/>
-                <property name="autohide-behavior" type="uint" value="1"/>
-                <property name="plugin-ids" type="array">
-                  <value type="int" value="5"/>
-                </property>
-              </property>
-            </property>
-            <property name="plugins" type="empty">
-              <property name="plugin-1" type="string" value="whiskermenu"/>
-              <property name="plugin-2" type="string" value="separator">
-                <property name="expand" type="bool" value="true"/>
-                <property name="style" type="uint" value="0"/>
-              </property>
-              <property name="plugin-3" type="string" value="systray"/>
-              <property name="plugin-4" type="string" value="clock"/>
-              <property name="plugin-5" type="string" value="docklike"/>
-            </property>
-          </channel>
-          PANEL
-
-          cat << 'XSET' > /home/Gowda/.config/xfce4/xfconf/xfce-perchannel-xml/xsettings.xml
-          <?xml version="1.0" encoding="UTF-8"?>
-          <channel name="xsettings" version="1.0">
-            <property name="Net" type="empty">
-              <property name="IconThemeName" type="string" value="Papirus-Dark"/>
-            </property>
-            <property name="Xft" type="empty">
-              <property name="Antialias" type="int" value="1"/>
-              <property name="Hinting" type="int" value="1"/>
-              <property name="HintStyle" type="string" value="hintslight"/>
-              <property name="RGBA" type="string" value="rgb"/>
-            </property>
-          </channel>
-          XSET
-
+          printf '<?xml version="1.0" encoding="UTF-8"?>\n<channel name="xfwm4" version="1.0"><property name="general" type="empty"><property name="button_layout" type="string" value="CMH|O"/><property name="use_compositing" type="bool" value="true"/><property name="show_frame_shadow" type="bool" value="true"/><property name="tile_on_move" type="bool" value="true"/><property name="snap_to_border" type="bool" value="true"/><property name="snap_to_windows" type="bool" value="true"/></property></channel>\n' > /home/Gowda/.config/xfce4/xfconf/xfce-perchannel-xml/xfwm4.xml
+          printf '<?xml version="1.0" encoding="UTF-8"?>\n<channel name="xsettings" version="1.0"><property name="Net" type="empty"><property name="IconThemeName" type="string" value="Papirus-Dark"/></property><property name="Xft" type="empty"><property name="Antialias" type="int" value="1"/><property name="Hinting" type="int" value="1"/><property name="HintStyle" type="string" value="hintslight"/><property name="RGBA" type="string" value="rgb"/></property></channel>\n' > /home/Gowda/.config/xfce4/xfconf/xfce-perchannel-xml/xsettings.xml
           chown -R Gowda:Gowda /home/Gowda/.config
           sed -i 's/^#autologin-user=.*/autologin-user=Gowda/' /etc/lightdm/lightdm.conf
           sed -i 's/^#autologin-session=.*/autologin-session=xfce/' /etc/lightdm/lightdm.conf
-
-          rc-update add devfs sysinit
-          rc-update add dmesg sysinit
-          rc-update add udev sysinit
-          rc-update add udev-trigger sysinit
-          rc-update add hostname boot
-          rc-update add dhcpcd default
-          rc-update add dbus default
-          rc-update add lightdm default
-          rc-update add crond default
+          rc-update add devfs sysinit && rc-update add dmesg sysinit && rc-update add udev sysinit && rc-update add udev-trigger sysinit
+          rc-update add hostname boot && rc-update add dhcpcd default && rc-update add dbus default && rc-update add lightdm default && rc-update add crond default
           CHROOT
 
-          sudo cp "${{ github.workspace }}/rootfs/usr/bin/gowda-update" /mnt/gowda-root/usr/bin/gowda-update
-          sudo cp "${{ github.workspace }}/rootfs/usr/bin/gowda-rollback" /mnt/gowda-root/usr/bin/gowda-rollback
-          sudo chmod +x /mnt/gowda-root/usr/bin/gowda-update /mnt/gowda-root/usr/bin/gowda-rollback
-          sudo cp "${{ github.workspace }}/rootfs/usr/bin/gowda-expand" /mnt/gowda-root/usr/bin/gowda-expand
-          sudo chmod +x /mnt/gowda-root/usr/bin/gowda-expand
-          sudo mkdir -p /mnt/gowda-root/etc/local.d
-          printf '#!/bin/sh\n/usr/bin/gowda-expand\n' | sudo tee /mnt/gowda-root/etc/local.d/gowda-expand.start > /dev/null
-          sudo chmod +x /mnt/gowda-root/etc/local.d/gowda-expand.start
-          sudo chroot /mnt/gowda-root rc-update add local default
-          sudo cp "${{ github.workspace }}/rootfs/usr/bin/gowda-storage-setup" /mnt/gowda-root/usr/bin/gowda-storage-setup
-          sudo chmod +x /mnt/gowda-root/usr/bin/gowda-storage-setup
+          sudo cp "${{ github.workspace }}/rootfs/usr/bin/gowda-"* /mnt/gowda-root/usr/bin/
+          sudo chmod +x /mnt/gowda-root/usr/bin/gowda-*
           sudo mkdir -p /mnt/gowda-root/etc/xdg/autostart /mnt/gowda-root/usr/share/applications
-          sudo tee /mnt/gowda-root/etc/xdg/autostart/gowda-storage-setup.desktop > /dev/null << 'AUTO'
-[Desktop Entry]
-Type=Application
-Name=Gowda Storage Setup
-Exec=/usr/bin/gowda-welcome
-OnlyShowIn=XFCE;
-AUTO
-          sudo tee /mnt/gowda-root/usr/share/applications/gowda-storage-setup.desktop > /dev/null << 'APP'
-[Desktop Entry]
-Type=Application
-Name=Gowda Storage Setup
-Comment=Choose how much disk space Gowda OS uses
-Exec=/usr/bin/gowda-storage-setup --menu
-Icon=drive-harddisk
-Categories=Settings;System;
-APP
-          sudo cp "${{ github.workspace }}/rootfs/usr/bin/gowda-installer" /mnt/gowda-root/usr/bin/gowda-installer
-          sudo chmod +x /mnt/gowda-root/usr/bin/gowda-installer
+          printf '[Desktop Entry]\nType=Application\nName=Gowda Welcome\nExec=/usr/bin/gowda-welcome\nOnlyShowIn=XFCE;\n' | sudo tee /mnt/gowda-root/etc/xdg/autostart/gowda-welcome.desktop > /dev/null
+          printf '[Desktop Entry]\nType=Application\nName=Gowda Storage Setup\nExec=/usr/bin/gowda-storage-setup --menu\nIcon=drive-harddisk\nCategories=Settings;System;\n' | sudo tee /mnt/gowda-root/usr/share/applications/gowda-storage-setup.desktop > /dev/null
           echo "0 * * * * /usr/bin/gowda-update >> /var/log/gowda-update.log 2>&1" | sudo tee /mnt/gowda-root/etc/crontabs/root
 
           sudo umount /mnt/gowda-root/dev /mnt/gowda-root/proc /mnt/gowda-root/sys
           sudo umount /mnt/gowda-root/boot /mnt/gowda-root
           sudo losetup -d "$LOOP"
-
           qemu-img convert -f raw -O vdi gowda-universal.img gowda-desktop.vdi
           qemu-img convert -f raw -O vmdk gowda-universal.img gowda-desktop.vmdk
           gzip -k gowda-universal.img
-
-          cat << MANIFEST > manifest.txt
-          OS_VERSION="${{ steps.kernel.outputs.version }}"
-          KERNEL_VERSION="${{ steps.kernel.outputs.version }}"
-          KERNEL_SHA256="$(sha256sum bzImage | awk '{print $1}')"
-          MANIFEST
+          printf 'OS_VERSION="%s"\nKERNEL_VERSION="%s"\nKERNEL_SHA256="%s"\n' "${{ steps.kernel.outputs.version }}" "${{ steps.kernel.outputs.version }}" "$(sha256sum bzImage | awk '{print $1}')" > manifest.txt
 
       - name: Publish GitHub Release
         if: steps.kernel.outputs.skip == 'false'
@@ -309,11 +130,4 @@ APP
         run: |
           TAG="v${{ steps.kernel.outputs.version }}"
           gh release delete "$TAG" --yes 2>/dev/null || true
-          gh release create "$TAG" \
-            /tmp/build/bzImage \
-            /tmp/build/manifest.txt \
-            /tmp/build/gowda-universal.img.gz \
-            /tmp/build/gowda-desktop.vdi \
-            /tmp/build/gowda-desktop.vmdk \
-            --title "Gowda OS Universal $TAG (BIOS + UEFI + 4K+)" \
-            --notes "Universal x86_64 Gowda OS Desktop: boots on real PCs (USB/BIOS/UEFI), VirtualBox (.vdi), VMware (.vmdk), and QEMU. Login: Gowda / Gowda@Linux."
+          gh release create "$TAG" /tmp/build/bzImage /tmp/build/manifest.txt /tmp/build/gowda-universal.img.gz /tmp/build/gowda-desktop.vdi /tmp/build/gowda-desktop.vmdk --title "Gowda OS Universal $TAG" --notes "Universal x86_64 Gowda OS Desktop (BIOS + UEFI + USB + VMs, 4K+ GPU, macOS dock, unified Welcome wizard). Login: Gowda / Gowda@Linux."
