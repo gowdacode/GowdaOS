@@ -15,6 +15,7 @@ fi
 
 echo "[gowda-update] 1/2 Updating all desktop & security packages ($ARCH)..."
 apk update && apk upgrade --available
+command -v flatpak >/dev/null 2>&1 && flatpak update -y
 
 echo "[gowda-update] 2/2 Checking GitHub for latest Gowda OS Kernel (current: $CURRENT_K_VER)..."
 curl -fsSL -A "GowdaOS" --connect-timeout 8 -o /tmp/manifest.txt "$UPDATE_SERVER/$MANIFEST_FILE" 2>/dev/null || {

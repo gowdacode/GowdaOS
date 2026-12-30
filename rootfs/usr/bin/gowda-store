@@ -1,0 +1,52 @@
+#!/bin/sh
+# Gowda App Store — Free, Open-Source, Privacy-First & Viral Compatible Apps
+
+status_of() {
+    apk info -e "$1" >/dev/null 2>&1 && echo "Installed" || echo "Available"
+}
+
+SELECTED=$(zenity --list --checklist \
+    --title="Gowda App Store — Free & Open Source" \
+    --text="Pick only the apps you want (keeps Gowda OS fast & bloat-free).\nEvery installed app auto-updates automatically with Gowda OS:" \
+    --width=760 --height=540 \
+    --separator=" " \
+    --column="Pick" --column="Package" --column="Category" --column="Status" --column="Description" \
+    FALSE "firefox"          "Browser"     "$(status_of firefox)"          "Privacy-first open-source web browser" \
+    FALSE "chromium"         "Browser"     "$(status_of chromium)"         "Fast, clean open-source web browser" \
+    FALSE "mpv"              "Streaming"   "$(status_of mpv)"              "Ultra-lightweight 4K video & stream player" \
+    FALSE "vlc"              "Streaming"   "$(status_of vlc)"              "All-in-one media & network stream player" \
+    FALSE "obs-studio"       "Streaming"   "$(status_of obs-studio)"       "Pro open-source live streaming & screen recorder" \
+    FALSE "yt-dlp"           "Downloader"  "$(status_of yt-dlp)"           "Fast open-source video & audio downloader" \
+    FALSE "aria2"            "Downloader"  "$(status_of aria2)"            "Ultra-fast multi-connection download manager" \
+    FALSE "transmission-gtk" "Downloader"  "$(status_of transmission-gtk)" "Lightweight, ad-free BitTorrent client" \
+    FALSE "prismlauncher"    "Gaming"      "$(status_of prismlauncher)"    "Viral open-source Minecraft launcher" \
+    FALSE "kdenlive"         "Creator"     "$(status_of kdenlive)"         "Multi-track open-source video editor" \
+    FALSE "audacity"         "Creator"     "$(status_of audacity)"         "Open-source audio recorder & editor" \
+    FALSE "gimp"             "Creator"     "$(status_of gimp)"             "Free open-source photo & image editor" \
+    FALSE "keepassxc"        "Privacy"     "$(status_of keepassxc)"        "Offline encrypted password manager (zero cloud)" \
+    FALSE "mousepad"         "Notes"       "$(status_of mousepad)"         "Instant, feather-light text editor" \
+    FALSE "neovim"           "Coding"      "$(status_of neovim)"           "Ultra-fast modern terminal code editor" \
+    FALSE "geany"            "Coding"      "$(status_of geany)"            "Fast, lightweight IDE for C, Python & Web" \
+    FALSE "btop"             "System"      "$(status_of btop)"             "Modern lightweight CPU/RAM/Network monitor" \
+    FALSE "fastfetch"        "System"      "$(status_of fastfetch)"        "Viral fast system specs & OS logo display" \
+    FALSE "flatpak"          "App Hub"     "$(status_of flatpak)"          "Unlocks Flathub (Stremio, LocalSend, LibreWolf & 2000+ apps)" 2>/dev/null)
+
+[ -z "$SELECTED" ] && exit 0
+
+(
+echo "15"; echo "# Updating app catalog..."
+sudo apk update >/dev/null 2>&1
+echo "45"; echo "# Installing: $SELECTED ..."
+sudo apk add $SELECTED >/tmp/gowda-store.log 2>&1
+
+# If Flatpak was selected, automatically enable Flathub
+if echo " $SELECTED " | grep -q " flatpak "; then
+    echo "85"; echo "# Enabling Flathub store..."
+    flatpak remote-add --if-not-exists flathub https://dl.flathub.org/repo/flathub.flatpakrepo >/dev/null 2>&1 || true
+fi
+echo "100"; echo "# Done!"
+) | zenity --progress --title="Gowda App Store" --percentage=0 --auto-close --width=440 2>/dev/null
+
+zenity --info --title="Gowda App Store" \
+    --text="Installed: $SELECTED\n\nAll selected apps are ready in your Applications Menu and will stay auto-updated!" \
+    --width=440 2>/dev/null
