@@ -93,6 +93,10 @@ jobs:
           sed -i '/community/s/^#//' /etc/apk/repositories
           apk update
           apk add alpine-base openrc eudev dbus elogind polkit-elogind open-vm-tools open-vm-tools-gtk open-vm-tools-openrc virtualbox-guest-additions virtualbox-guest-additions-x11 virtualbox-guest-additions-openrc linux-firmware xorg-server xrandr mesa-dri-gallium xf86-video-fbdev xf86-video-vesa xf86-input-libinput xfce4 xfce4-terminal xfce4-taskmanager xfce4-whiskermenu-plugin xfce4-docklike-plugin lightdm lightdm-gtk-greeter papirus-icon-theme font-dejavu font-noto curl ca-certificates dhcpcd sudo parted e2fsprogs-extra util-linux zenity grub grub-bios grub-efi
+          rm -rf /usr/share/backgrounds/xfce/*
+          mkdir -p /etc/xdg/xfce4/xfconf/xfce-perchannel-xml /etc/lightdm
+          printf 'background=/usr/share/backgrounds/gowda-wallpaper.png\n' >> /etc/lightdm/lightdm-gtk-greeter.conf
+          sed -i 's/xfce4-panel-menu/view-app-grid-symbolic/g' /etc/xdg/xfce4/panel/* 2>/dev/null || true
           echo "gowda" > /etc/hostname
           printf 'NAME="Gowda OS"\nID=gowda\nVERSION_ID="1.0"\nPRETTY_NAME="Gowda OS Desktop"\n' > /etc/os-release
           adduser -D -s /bin/sh Gowda
@@ -206,6 +210,10 @@ jobs:
           sed -i '/community/s/^#//' /etc/apk/repositories
           apk update
           apk add alpine-base openrc eudev dbus elogind polkit-elogind open-vm-tools open-vm-tools-gtk open-vm-tools-openrc linux-firmware xorg-server xrandr mesa-dri-gallium xf86-video-fbdev xf86-input-libinput xfce4 xfce4-terminal xfce4-taskmanager xfce4-whiskermenu-plugin xfce4-docklike-plugin lightdm lightdm-gtk-greeter papirus-icon-theme font-dejavu font-noto curl ca-certificates dhcpcd sudo parted e2fsprogs-extra util-linux zenity grub grub-efi
+          rm -rf /usr/share/backgrounds/xfce/*
+          mkdir -p /etc/xdg/xfce4/xfconf/xfce-perchannel-xml /etc/lightdm
+          printf 'background=/usr/share/backgrounds/gowda-wallpaper.png\n' >> /etc/lightdm/lightdm-gtk-greeter.conf
+          sed -i 's/xfce4-panel-menu/view-app-grid-symbolic/g' /etc/xdg/xfce4/panel/* 2>/dev/null || true
           echo "gowda" > /etc/hostname
           printf 'NAME="Gowda OS"\nID=gowda\nVERSION_ID="1.0"\nPRETTY_NAME="Gowda OS Desktop (ARM64)"\n' > /etc/os-release
           adduser -D -s /bin/sh Gowda
