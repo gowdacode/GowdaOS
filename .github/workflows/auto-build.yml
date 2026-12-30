@@ -47,7 +47,7 @@ jobs:
           make defconfig
           ./scripts/config --enable CONFIG_DRM --enable CONFIG_DRM_FBDEV_EMULATION
           ./scripts/config --enable CONFIG_DRM_VIRTIO_GPU --enable CONFIG_DRM_BOCHS
-          ./scripts/config --enable CONFIG_DRM_VMWGFX --enable CONFIG_DRM_SIMPLEDRM
+          ./scripts/config --enable CONFIG_DRM_VMWGFX --enable CONFIG_DRM_SIMPLEDRM --enable CONFIG_DRM_VBOXVIDEO --enable CONFIG_VBOXGUEST --enable CONFIG_USB_OHCI_HCD --enable CONFIG_USB_EHCI_HCD --enable CONFIG_USB_XHCI_HCD --enable CONFIG_USB_HID --enable CONFIG_HID_GENERIC
           ./scripts/config --enable CONFIG_DRM_I915 --enable CONFIG_DRM_AMDGPU
           ./scripts/config --enable CONFIG_BLK_DEV_NVME --enable CONFIG_USB_STORAGE --enable CONFIG_USB_UAS
           ./scripts/config --enable CONFIG_EFI --enable CONFIG_EFI_STUB --enable CONFIG_FB_EFI

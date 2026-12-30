@@ -6,7 +6,7 @@ MARKER="$HOME/.config/.gowda-storage-done"
 ACTION=$(zenity --list --radiolist \
     --title="Welcome to Gowda OS" \
     --text="How would you like to use Gowda OS today?" \
-    --width=480 --height=250 \
+    --width=620 --height=250 \
     --column="Pick" --column="Mode" --column="What happens" \
     TRUE  "PORTABLE" "Keep using Gowda OS on this drive / VM (choose storage size)" \
     FALSE "INSTALL"  "Install Gowda OS permanently onto another computer drive" 2>/dev/null)
