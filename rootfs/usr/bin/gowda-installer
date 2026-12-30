@@ -1,0 +1,92 @@
+#!/bin/sh
+# Graphical "Install Gowda OS to Computer" wizard (BIOS + UEFI)
+
+# Detect the disk Gowda OS is currently running from so we never list it
+ROOT_PART=$(findmnt -n -o SOURCE / 2>/dev/null)
+case "$ROOT_PART" in
+    *nvme*|*mmcblk*) CUR_DISK=$(echo "$ROOT_PART" | sed 's/p[0-9]*$//') ;;
+    *)               CUR_DISK=$(echo "$ROOT_PART" | sed 's/[0-9]*$//') ;;
+esac
+
+# Build list of OTHER drives available on this computer
+DRIVES=""
+for line in $(lsblk -dn -o PATH,SIZE,TYPE | awk '$3=="disk"{print $1 "|" $2}'); do
+    DEV=$(echo "$line" | cut -d'|' -f1)
+    SIZE=$(echo "$line" | cut -d'|' -f2)
+    [ "$DEV" = "$CUR_DISK" ] && continue
+    DRIVES="$DRIVES FALSE $DEV $SIZE"
+done
+
+if [ -z "$DRIVES" ]; then
+    zenity --info --title="Gowda OS Installer" \
+        --text="No other internal drive found to install Gowda OS onto." --width=380 2>/dev/null
+    exit 0
+fi
+
+TARGET=$(zenity --list --radiolist \
+    --title="Install Gowda OS to This Computer" \
+    --text="Select the internal drive to install Gowda OS as the primary OS.\nYour current USB drive ($CUR_DISK) is safely hidden." \
+    --width=480 --height=300 \
+    --column="Pick" --column="Drive" --column="Size" \
+    $DRIVES 2>/dev/null)
+
+[ -z "$TARGET" ] && exit 0
+
+# Safety confirmation before erasing the selected drive
+zenity --question --title="CONFIRM ERASE" \
+    --text="ALL DATA on $TARGET will be permanently erased and replaced with Gowda OS.\n\nAre you sure you want to continue?" \
+    --ok-label="Erase & Install" --cancel-label="Cancel" --width=420 2>/dev/null || exit 0
+
+(
+echo "10"; echo "# Partitioning $TARGET (GPT for BIOS + UEFI)..."
+sudo parted -s "$TARGET" mklabel gpt
+sudo parted -s "$TARGET" mkpart bios_boot 1MiB 3MiB
+sudo parted -s "$TARGET" set 1 bios_grub on
+sudo parted -s "$TARGET" mkpart ESP fat32 3MiB 259MiB
+sudo parted -s "$TARGET" set 2 esp on
+sudo parted -s "$TARGET" mkpart primary ext4 259MiB 100%
+
+case "$TARGET" in
+    *nvme*|*mmcblk*) P2="${TARGET}p2"; P3="${TARGET}p3" ;;
+    *)               P2="${TARGET}2";  P3="${TARGET}3" ;;
+esac
+
+echo "25"; echo "# Formatting partitions..."
+sudo mkfs.vfat -F 32 "$P2" >/dev/null
+sudo mkfs.ext4 -F "$P3" >/dev/null
+
+echo "40"; echo "# Copying Gowda OS files to $TARGET..."
+sudo mkdir -p /mnt/install-root
+sudo mount "$P3" /mnt/install-root
+sudo mkdir -p /mnt/install-root/boot
+sudo mount "$P2" /mnt/install-root/boot
+
+sudo cp -a /bin /etc /home /lib /root /sbin /usr /var /mnt/install-root/ 2>/dev/null || true
+sudo mkdir -p /mnt/install-root/dev /mnt/install-root/proc /mnt/install-root/sys /mnt/install-root/tmp /mnt/install-root/run /mnt/install-root/mnt
+sudo cp /boot/bzImage /mnt/install-root/boot/bzImage
+
+echo "80"; echo "# Installing GRUB bootloader (BIOS + UEFI)..."
+NEW_UUID=$(sudo blkid -s UUID -o value "$P3")
+sudo mkdir -p /mnt/install-root/boot/grub
+sudo tee /mnt/install-root/boot/grub/grub.cfg > /dev/null << GRUBCFG
+set timeout=5
+set default=0
+
+menuentry "Gowda OS Desktop" {
+    linux /boot/bzImage root=UUID=${NEW_UUID} rw rootwait quiet
+}
+GRUBCFG
+
+sudo grub-install --target=i386-pc --boot-directory=/mnt/install-root/boot "$TARGET" >/dev/null 2>&1 || true
+sudo grub-install --target=x86_64-efi --efi-directory=/mnt/install-root/boot \
+    --boot-directory=/mnt/install-root/boot --removable --no-nvram >/dev/null 2>&1 || true
+
+sudo touch /mnt/install-root/home/Gowda/.config/.gowda-storage-done 2>/dev/null || true
+sudo umount /mnt/install-root/boot /mnt/install-root
+sync
+echo "100"; echo "# Installation complete!"
+) | zenity --progress --title="Installing Gowda OS" --percentage=0 --auto-close --width=420 2>/dev/null
+
+zenity --info --title="Gowda OS Installed!" \
+    --text="Gowda OS is now installed on $TARGET.\n\nShut down, unplug your USB drive, and turn on your computer!" \
+    --width=420 2>/dev/null

@@ -284,6 +284,17 @@ Exec=/usr/bin/gowda-storage-setup --menu
 Icon=drive-harddisk
 Categories=Settings;System;
 APP
+          sudo cp "${{ github.workspace }}/rootfs/usr/bin/gowda-installer" /mnt/gowda-root/usr/bin/gowda-installer
+          sudo chmod +x /mnt/gowda-root/usr/bin/gowda-installer
+          sudo tee /mnt/gowda-root/usr/share/applications/gowda-installer.desktop > /dev/null << 'INST'
+[Desktop Entry]
+Type=Application
+Name=Install Gowda OS to Computer
+Comment=Install Gowda OS permanently as the primary OS
+Exec=/usr/bin/gowda-installer
+Icon=system-software-install
+Categories=System;
+INST
           echo "0 * * * * /usr/bin/gowda-update >> /var/log/gowda-update.log 2>&1" | sudo tee /mnt/gowda-root/etc/crontabs/root
 
           sudo umount /mnt/gowda-root/dev /mnt/gowda-root/proc /mnt/gowda-root/sys
