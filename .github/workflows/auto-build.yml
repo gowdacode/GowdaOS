@@ -75,7 +75,7 @@ jobs:
         if: steps.kernel.outputs.skip == 'false'
         run: |
           cd /tmp/build
-          dd if=/dev/zero of=gowda-universal.img bs=1M count=2048
+          dd if=/dev/zero of=gowda-universal.img bs=1M count=3584
           parted -s gowda-universal.img mklabel gpt
           parted -s gowda-universal.img mkpart bios_boot 1MiB 3MiB
           parted -s gowda-universal.img set 1 bios_grub on
