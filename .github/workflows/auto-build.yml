@@ -2,8 +2,8 @@ name: Auto-Build Gowda OS
 
 on:
   schedule:
-    - cron: '0 0 * * 0'   # Runs automatically every Sunday
-  workflow_dispatch:       # Lets you trigger a build manually anytime
+    - cron: '0 0 * * 0'
+  workflow_dispatch:
 
 permissions:
   contents: write
@@ -19,7 +19,8 @@ jobs:
         run: |
           sudo apt-get update
           sudo apt-get install -y build-essential bc bison flex libssl-dev libelf-dev \
-            wget curl jq cpio gzip bzip2 libncurses-dev syslinux dosfstools mtools ca-certificates
+            wget curl jq cpio gzip bzip2 libncurses-dev syslinux dosfstools mtools \
+            ca-certificates qemu-utils
 
       - name: Check latest LTS Linux Kernel from kernel.org
         id: kernel
@@ -31,11 +32,9 @@ jobs:
           KERNEL_URL=$(echo "$RELEASE_JSON" | jq -r '.releases[] | select(.moniker=="longterm") | .source' | head -n 1)
           echo "version=$KERNEL_VER" >> $GITHUB_OUTPUT
           echo "url=$KERNEL_URL" >> $GITHUB_OUTPUT
-          echo "Latest LTS Linux Kernel: $KERNEL_VER ($KERNEL_URL)"
 
           if [ "${{ github.event_name }}" = "schedule" ] && gh release view "v$KERNEL_VER" >/dev/null 2>&1; then
             echo "skip=true" >> $GITHUB_OUTPUT
-            echo "Release v$KERNEL_VER already exists. Skipping."
           else
             echo "skip=false" >> $GITHUB_OUTPUT
           fi
@@ -80,7 +79,7 @@ jobs:
 
           find . -print0 | cpio --null -ov --format=newc | gzip -9 > /tmp/build/initramfs.cpio.gz
 
-      - name: Build Self-Booting Disk Image & SHA-256 Manifest
+      - name: Build Disk Images (QEMU/UTM, VirtualBox, VMware) & Manifest
         if: steps.kernel.outputs.skip == 'false'
         run: |
           cd /tmp/build
@@ -90,6 +89,9 @@ jobs:
           mcopy -i gowda-boot.img bzImage ::/bzImage
           mcopy -i gowda-boot.img initramfs.cpio.gz ::/initramfs.cpio.gz
           mcopy -i gowda-boot.img "${{ github.workspace }}/syslinux.cfg" ::/syslinux.cfg
+
+          qemu-img convert -f raw -O vdi gowda-boot.img gowda-boot.vdi
+          qemu-img convert -f raw -O vmdk gowda-boot.img gowda-boot.vmdk
 
           cat << MANIFEST > manifest.txt
           OS_VERSION="${{ steps.kernel.outputs.version }}"
@@ -110,5 +112,7 @@ jobs:
             /tmp/build/initramfs.cpio.gz \
             /tmp/build/manifest.txt \
             /tmp/build/gowda-boot.img \
+            /tmp/build/gowda-boot.vdi \
+            /tmp/build/gowda-boot.vmdk \
             --title "Gowda OS $TAG (Pure Linux)" \
-            --notes "Automated build of pure Gowda OS with Linux Kernel ${{ steps.kernel.outputs.version }}, standalone BusyBox, HTTPS curl, and atomic SHA-256 auto-updater."
+            --notes "Automated build of pure Gowda OS with Linux Kernel ${{ steps.kernel.outputs.version }}. Includes images for QEMU/UTM (.img), VirtualBox (.vdi), and VMware (.vmdk)."
