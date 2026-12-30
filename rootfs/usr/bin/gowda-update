@@ -1,40 +1,49 @@
 #!/bin/sh
 UPDATE_SERVER="https://github.com/gowdacode/GowdaOS/releases/latest/download"
 CURRENT_K_VER="$(uname -r)"
+ARCH="$(uname -m)"
 
-echo "[gowda-update] 1/2 Updating all desktop & security packages..."
+if [ "$ARCH" = "aarch64" ]; then
+    MANIFEST_FILE="manifest-arm64.txt"
+    REMOTE_KERNEL="Image-arm64"
+    LOCAL_KERNEL="/boot/Image"
+else
+    MANIFEST_FILE="manifest.txt"
+    REMOTE_KERNEL="bzImage"
+    LOCAL_KERNEL="/boot/bzImage"
+fi
+
+echo "[gowda-update] 1/2 Updating all desktop & security packages ($ARCH)..."
 apk update && apk upgrade --available
 
-echo "[gowda-update] 2/2 Checking GitHub for latest Gowda OS Linux Kernel (current: $CURRENT_K_VER)..."
-curl -fsSL -A "GowdaOS" --connect-timeout 8 -o /tmp/manifest.txt "$UPDATE_SERVER/manifest.txt" 2>/dev/null || {
-    echo "[gowda-update] Kernel server unreachable. Skipping kernel check."
+echo "[gowda-update] 2/2 Checking GitHub for latest Gowda OS Kernel (current: $CURRENT_K_VER)..."
+curl -fsSL -A "GowdaOS" --connect-timeout 8 -o /tmp/manifest.txt "$UPDATE_SERVER/$MANIFEST_FILE" 2>/dev/null || {
+    echo "[gowda-update] Kernel server unreachable. Skipping."
     exit 0
 }
 
 . /tmp/manifest.txt
-
 if [ "$KERNEL_VERSION" = "$CURRENT_K_VER" ]; then
     echo "[gowda-update] Kernel is already up to date ($CURRENT_K_VER)."
     rm -f /tmp/manifest.txt
     exit 0
 fi
 
-echo "[gowda-update] New kernel found: $KERNEL_VERSION! Downloading over HTTPS..."
-curl -fsSL -A "GowdaOS" -o /boot/bzImage.new "$UPDATE_SERVER/bzImage" || {
-    echo "[gowda-update] Download failed."
-    rm -f /boot/bzImage.new /tmp/manifest.txt
+echo "[gowda-update] New $ARCH kernel found:$KERNEL_VERSION! Downloading..."
+curl -fsSL -A "GowdaOS" -o "${LOCAL_KERNEL}.new" "$UPDATE_SERVER/$REMOTE_KERNEL" || {
+    rm -f "${LOCAL_KERNEL}.new" /tmp/manifest.txt
     exit 1
 }
 
-ACTUAL_K_SHA=$(sha256sum /boot/bzImage.new | awk '{print $1}')
+ACTUAL_K_SHA=$(sha256sum "${LOCAL_KERNEL}.new" | awk '{print $1}')
 if [ "$ACTUAL_K_SHA" != "$KERNEL_SHA256" ]; then
-    echo "[gowda-update] SECURITY ALERT: SHA-256 mismatch! Kernel update blocked."
-    rm -f /boot/bzImage.new /tmp/manifest.txt
+    echo "[gowda-update] SECURITY ALERT: SHA-256 mismatch! Update blocked."
+    rm -f "${LOCAL_KERNEL}.new" /tmp/manifest.txt
     exit 1
 fi
 
-[ -f /boot/bzImage ] && cp /boot/bzImage /boot/bzImage.bak
-mv /boot/bzImage.new /boot/bzImage
+[ -f "$LOCAL_KERNEL" ] && cp "$LOCAL_KERNEL" "${LOCAL_KERNEL}.bak"
+mv "${LOCAL_KERNEL}.new" "$LOCAL_KERNEL"
 rm -f /tmp/manifest.txt
 sync
-echo "[gowda-update] SUCCESS! Kernel $KERNEL_VERSION verified & saved. Reboot to apply."
+echo "[gowda-update] SUCCESS! Kernel $KERNEL_VERSION saved. Reboot to apply."

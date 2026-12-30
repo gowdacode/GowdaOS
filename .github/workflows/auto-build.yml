@@ -131,3 +131,117 @@ jobs:
           TAG="v${{ steps.kernel.outputs.version }}"
           gh release delete "$TAG" --yes 2>/dev/null || true
           gh release create "$TAG" /tmp/build/bzImage /tmp/build/manifest.txt /tmp/build/gowda-universal.img.gz /tmp/build/gowda-desktop.vdi.gz /tmp/build/gowda-desktop.vmdk.gz --title "Gowda OS Universal $TAG" --notes "Universal x86_64 Gowda OS Desktop (BIOS + UEFI + USB + VMs, 4K+ GPU, macOS dock, unified Welcome wizard). Login: Gowda / Gowda@Linux."
+
+  build-arm64-os:
+    needs: build-universal-os
+    runs-on: ubuntu-24.04-arm
+    steps:
+      - name: Checkout GowdaOS repo
+        uses: actions/checkout@v4
+
+      - name: Install ARM64 build & UEFI tools
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y build-essential bc bison flex libssl-dev libelf-dev \
+            wget curl jq parted dosfstools e2fsprogs grub-efi-arm64-bin grub2-common \
+            ca-certificates qemu-utils gzip
+
+      - name: Check latest LTS Linux Kernel from kernel.org
+        id: kernel
+        run: |
+          RELEASE_JSON=$(curl -fsSL https://www.kernel.org/releases.json)
+          KERNEL_VER=$(echo "$RELEASE_JSON" | jq -r '.releases[] | select(.moniker=="longterm") | .version' | head -n 1)
+          KERNEL_URL=$(echo "$RELEASE_JSON" | jq -r '.releases[] | select(.moniker=="longterm") | .source' | head -n 1)
+          echo "version=$KERNEL_VER" >> $GITHUB_OUTPUT
+          echo "url=$KERNEL_URL" >> $GITHUB_OUTPUT
+
+      - name: Compile ARM64 Linux Kernel (Image)
+        run: |
+          mkdir -p /tmp/build && cd /tmp/build
+          wget -q "${{ steps.kernel.outputs.url }}" -O linux.tar.xz
+          tar -xf linux.tar.xz && cd linux-*
+          make defconfig
+          ./scripts/config --enable CONFIG_DRM --enable CONFIG_DRM_FBDEV_EMULATION
+          ./scripts/config --enable CONFIG_DRM_VIRTIO_GPU --enable CONFIG_DRM_SIMPLEDRM
+          ./scripts/config --enable CONFIG_BLK_DEV_NVME --enable CONFIG_USB_STORAGE --enable CONFIG_USB_UAS
+          ./scripts/config --enable CONFIG_EFI --enable CONFIG_EFI_STUB --enable CONFIG_FB_EFI
+          ./scripts/config --enable CONFIG_WLAN --enable CONFIG_MAC80211 --enable CONFIG_CFG80211
+          make olddefconfig
+          make -j$(nproc) Image
+          cp arch/arm64/boot/Image /tmp/build/Image-arm64
+
+      - name: Build ARM64 UEFI Disk with Gowda OS Desktop
+        run: |
+          cd /tmp/build
+          dd if=/dev/zero of=gowda-arm64.img bs=1M count=3584
+          parted -s gowda-arm64.img mklabel gpt
+          parted -s gowda-arm64.img mkpart ESP fat32 1MiB 257MiB
+          parted -s gowda-arm64.img set 1 esp on
+          parted -s gowda-arm64.img mkpart primary ext4 257MiB 100%
+
+          LOOP=$(sudo losetup -Pf --show gowda-arm64.img)
+          sudo mkfs.vfat -F 32 "${LOOP}p1"
+          sudo mkfs.ext4 -F "${LOOP}p2"
+          sudo mkdir -p /mnt/gowda-root && sudo mount "${LOOP}p2" /mnt/gowda-root
+          sudo mkdir -p /mnt/gowda-root/boot && sudo mount "${LOOP}p1" /mnt/gowda-root/boot
+          sudo cp /tmp/build/Image-arm64 /mnt/gowda-root/boot/Image
+          sudo mkdir -p /mnt/gowda-root/boot/grub
+          ROOT_UUID=$(sudo blkid -s UUID -o value "${LOOP}p2")
+          printf 'set timeout=5\nset default=0\nmenuentry "Gowda OS Desktop (ARM64)" {\n    linux /boot/Image root=UUID=%s rw rootwait quiet\n}\n' "$ROOT_UUID" | sudo tee /mnt/gowda-root/boot/grub/grub.cfg > /dev/null
+          sudo grub-install --target=arm64-efi --efi-directory=/mnt/gowda-root/boot --boot-directory=/mnt/gowda-root/boot --removable --no-nvram
+
+          ALPINE_FILE=$(curl -fsSL https://dl-cdn.alpinelinux.org/alpine/latest-stable/releases/aarch64/latest-releases.yaml | grep -m1 'alpine-minirootfs-.*-aarch64.tar.gz' | awk '{print $2}')
+          wget -q "https://dl-cdn.alpinelinux.org/alpine/latest-stable/releases/aarch64/$ALPINE_FILE" -O alpine.tar.gz
+          sudo tar -xzf alpine.tar.gz -C /mnt/gowda-root
+          sudo cp /etc/resolv.conf /mnt/gowda-root/etc/resolv.conf
+          sudo mount --bind /dev /mnt/gowda-root/dev
+          sudo mount -t proc proc /mnt/gowda-root/proc
+          sudo mount -t sysfs sys /mnt/gowda-root/sys
+
+          sudo chroot /mnt/gowda-root /bin/sh -e << 'CHROOT'
+          sed -i '/community/s/^#//' /etc/apk/repositories
+          apk update
+          apk add alpine-base openrc eudev dbus linux-firmware xorg-server xrandr mesa-dri-gallium xf86-video-fbdev xf86-input-libinput xfce4 xfce4-terminal xfce4-taskmanager xfce4-whiskermenu-plugin xfce4-docklike-plugin lightdm lightdm-gtk-greeter papirus-icon-theme font-dejavu font-noto curl ca-certificates dhcpcd sudo parted e2fsprogs-extra util-linux zenity grub grub-efi
+          echo "gowda" > /etc/hostname
+          printf 'NAME="Gowda OS"\nID=gowda\nVERSION_ID="1.0"\nPRETTY_NAME="Gowda OS Desktop (ARM64)"\n' > /etc/os-release
+          adduser -D -s /bin/sh Gowda
+          echo "Gowda:Gowda@Linux" | chpasswd
+          addgroup Gowda wheel && addgroup Gowda video && addgroup Gowda input
+          echo "%wheel ALL=(ALL:ALL) NOPASSWD: ALL" > /etc/sudoers.d/wheel
+          mkdir -p /home/Gowda/.config/xfce4/xfconf/xfce-perchannel-xml
+          printf '<?xml version="1.0" encoding="UTF-8"?>\n<channel name="xfwm4" version="1.0"><property name="general" type="empty"><property name="button_layout" type="string" value="CMH|O"/><property name="use_compositing" type="bool" value="true"/><property name="show_frame_shadow" type="bool" value="true"/><property name="tile_on_move" type="bool" value="true"/><property name="snap_to_border" type="bool" value="true"/><property name="snap_to_windows" type="bool" value="true"/></property></channel>\n' > /home/Gowda/.config/xfce4/xfconf/xfce-perchannel-xml/xfwm4.xml
+          printf '<?xml version="1.0" encoding="UTF-8"?>\n<channel name="xsettings" version="1.0"><property name="Net" type="empty"><property name="IconThemeName" type="string" value="Papirus-Dark"/></property><property name="Xft" type="empty"><property name="Antialias" type="int" value="1"/><property name="Hinting" type="int" value="1"/><property name="HintStyle" type="string" value="hintslight"/><property name="RGBA" type="string" value="rgb"/></property></channel>\n' > /home/Gowda/.config/xfce4/xfconf/xfce-perchannel-xml/xsettings.xml
+          chown -R Gowda:Gowda /home/Gowda/.config
+          sed -i 's/^#autologin-user=.*/autologin-user=Gowda/' /etc/lightdm/lightdm.conf
+          sed -i 's/^#autologin-session=.*/autologin-session=xfce/' /etc/lightdm/lightdm.conf
+          rc-update add devfs sysinit && rc-update add dmesg sysinit && rc-update add udev sysinit && rc-update add udev-trigger sysinit
+          rc-update add hostname boot && rc-update add dhcpcd default && rc-update add dbus default && rc-update add lightdm default && rc-update add crond default
+          CHROOT
+
+          sudo cp "${{ github.workspace }}/rootfs/usr/bin/gowda-"* /mnt/gowda-root/usr/bin/
+          sudo chmod +x /mnt/gowda-root/usr/bin/gowda-*
+          sudo mkdir -p /mnt/gowda-root/etc/xdg/autostart /mnt/gowda-root/usr/share/applications
+          printf '[Desktop Entry]\nType=Application\nName=Gowda Welcome\nExec=/usr/bin/gowda-welcome\nOnlyShowIn=XFCE;\n' | sudo tee /mnt/gowda-root/etc/xdg/autostart/gowda-welcome.desktop > /dev/null
+          printf '[Desktop Entry]\nType=Application\nName=Gowda Storage Setup\nExec=/usr/bin/gowda-storage-setup --menu\nIcon=drive-harddisk\nCategories=Settings;System;\n' | sudo tee /mnt/gowda-root/usr/share/applications/gowda-storage-setup.desktop > /dev/null
+          echo "0 * * * * /usr/bin/gowda-update >> /var/log/gowda-update.log 2>&1" | sudo tee /mnt/gowda-root/etc/crontabs/root
+
+          sudo umount /mnt/gowda-root/dev /mnt/gowda-root/proc /mnt/gowda-root/sys
+          sudo umount /mnt/gowda-root/boot /mnt/gowda-root
+          sudo losetup -d "$LOOP"
+          qemu-img convert -f raw -O vdi gowda-arm64.img gowda-arm64.vdi
+          qemu-img convert -f raw -O vmdk gowda-arm64.img gowda-arm64.vmdk
+          gzip -f gowda-arm64.img gowda-arm64.vdi gowda-arm64.vmdk
+          printf 'OS_VERSION="%s"\nKERNEL_VERSION="%s"\nKERNEL_SHA256="%s"\n' "${{ steps.kernel.outputs.version }}" "${{ steps.kernel.outputs.version }}" "$(sha256sum Image-arm64 | awk '{print $1}')" > manifest-arm64.txt
+
+      - name: Upload ARM64 Assets to Release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          TAG="v${{ steps.kernel.outputs.version }}"
+          gh release upload "$TAG" \
+            /tmp/build/Image-arm64 \
+            /tmp/build/manifest-arm64.txt \
+            /tmp/build/gowda-arm64.img.gz \
+            /tmp/build/gowda-arm64.vdi.gz \
+            /tmp/build/gowda-arm64.vmdk.gz \
+            --clobber
