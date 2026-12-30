@@ -1,0 +1,18 @@
+#!/bin/sh
+# Single startup welcome wizard for Gowda OS (handles both VMs & USB drives)
+MARKER="$HOME/.config/.gowda-storage-done"
+[ -f "$MARKER" ] && exit 0
+
+ACTION=$(zenity --list --radiolist \
+    --title="Welcome to Gowda OS" \
+    --text="How would you like to use Gowda OS today?" \
+    --width=480 --height=250 \
+    --column="Pick" --column="Mode" --column="What happens" \
+    TRUE  "PORTABLE" "Keep using Gowda OS on this drive / VM (choose storage size)" \
+    FALSE "INSTALL"  "Install Gowda OS permanently onto another computer drive" 2>/dev/null)
+
+case "$ACTION" in
+    PORTABLE) /usr/bin/gowda-storage-setup ;;
+    INSTALL)  /usr/bin/gowda-installer ;;
+    *)        exit 0 ;;
+esac
