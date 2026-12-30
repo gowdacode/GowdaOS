@@ -78,7 +78,8 @@ jobs:
           ROOT_PARTUUID=$(sudo blkid -s PARTUUID -o value "${LOOP}p3")
           sudo grub-install --target=i386-pc --boot-directory=/mnt/gowda-root/boot "$LOOP"
           sudo grub-install --target=x86_64-efi --efi-directory=/mnt/gowda-root/boot --boot-directory=/mnt/gowda-root/boot --removable --no-nvram
-          printf 'set timeout=3\nset default=0\nmenuentry "Gowda OS Desktop" {\n    search --no-floppy --set=root --file /bzImage\n    linux /bzImage root=PARTUUID=%s rw rootwait quiet\n}\n' "$ROOT_PARTUUID" | sudo tee /mnt/gowda-root/boot/grub/grub.cfg /mnt/gowda-root/boot/EFI/BOOT/grub.cfg > /dev/null
+          sudo mkdir -p /mnt/gowda-root/boot/boot/grub
+          printf 'set timeout=3\nset default=0\nmenuentry "Gowda OS Desktop" {\n    search --no-floppy --set=root --file /bzImage\n    linux /bzImage root=PARTUUID=%s rw rootwait quiet\n}\n' "$ROOT_PARTUUID" | sudo tee /mnt/gowda-root/boot/grub/grub.cfg /mnt/gowda-root/boot/EFI/BOOT/grub.cfg /mnt/gowda-root/boot/boot/grub/grub.cfg > /dev/null
 
           ALPINE_FILE=$(curl -fsSL https://dl-cdn.alpinelinux.org/alpine/latest-stable/releases/x86_64/latest-releases.yaml | grep -m1 'alpine-minirootfs-.*-x86_64.tar.gz' | awk '{print $2}')
           wget -q "https://dl-cdn.alpinelinux.org/alpine/latest-stable/releases/x86_64/$ALPINE_FILE" -O alpine.tar.gz
@@ -91,7 +92,7 @@ jobs:
           sudo chroot /mnt/gowda-root /bin/sh -e << 'CHROOT'
           sed -i '/community/s/^#//' /etc/apk/repositories
           apk update
-          apk add alpine-base openrc eudev dbus elogind polkit-elogind open-vm-tools open-vm-tools-gtk open-vm-tools-openrc virtualbox-guest-additions virtualbox-guest-additions-x11 virtualbox-guest-additions-openrc linux-firmware xorg-server xrandr mesa-dri-gallium xf86-video-fbdev xf86-video-vesa xf86-video-vmware xf86-input-libinput xfce4 xfce4-terminal xfce4-taskmanager xfce4-whiskermenu-plugin xfce4-docklike-plugin lightdm lightdm-gtk-greeter papirus-icon-theme font-dejavu font-noto curl ca-certificates dhcpcd sudo parted e2fsprogs-extra util-linux zenity grub grub-bios grub-efi
+          apk add alpine-base openrc eudev dbus elogind polkit-elogind open-vm-tools open-vm-tools-gtk open-vm-tools-openrc virtualbox-guest-additions virtualbox-guest-additions-x11 virtualbox-guest-additions-openrc linux-firmware xorg-server xrandr mesa-dri-gallium xf86-video-fbdev xf86-video-vesa xf86-input-libinput xfce4 xfce4-terminal xfce4-taskmanager xfce4-whiskermenu-plugin xfce4-docklike-plugin lightdm lightdm-gtk-greeter papirus-icon-theme font-dejavu font-noto curl ca-certificates dhcpcd sudo parted e2fsprogs-extra util-linux zenity grub grub-bios grub-efi
           echo "gowda" > /etc/hostname
           printf 'NAME="Gowda OS"\nID=gowda\nVERSION_ID="1.0"\nPRETTY_NAME="Gowda OS Desktop"\n' > /etc/os-release
           adduser -D -s /bin/sh Gowda
@@ -190,7 +191,8 @@ jobs:
           sudo mkdir -p /mnt/gowda-root/boot/grub
           ROOT_PARTUUID=$(sudo blkid -s PARTUUID -o value "${LOOP}p2")
           sudo grub-install --target=arm64-efi --efi-directory=/mnt/gowda-root/boot --boot-directory=/mnt/gowda-root/boot --removable --no-nvram
-          printf 'set timeout=3\nset default=0\nmenuentry "Gowda OS Desktop (ARM64)" {\n    search --no-floppy --set=root --file /Image\n    linux /Image root=PARTUUID=%s rw rootwait quiet\n}\n' "$ROOT_PARTUUID" | sudo tee /mnt/gowda-root/boot/grub/grub.cfg /mnt/gowda-root/boot/EFI/BOOT/grub.cfg > /dev/null
+          sudo mkdir -p /mnt/gowda-root/boot/boot/grub
+          printf 'set timeout=3\nset default=0\nmenuentry "Gowda OS Desktop (ARM64)" {\n    search --no-floppy --set=root --file /Image\n    linux /Image root=PARTUUID=%s rw rootwait quiet\n}\n' "$ROOT_PARTUUID" | sudo tee /mnt/gowda-root/boot/grub/grub.cfg /mnt/gowda-root/boot/EFI/BOOT/grub.cfg /mnt/gowda-root/boot/boot/grub/grub.cfg > /dev/null
 
           ALPINE_FILE=$(curl -fsSL https://dl-cdn.alpinelinux.org/alpine/latest-stable/releases/aarch64/latest-releases.yaml | grep -m1 'alpine-minirootfs-.*-aarch64.tar.gz' | awk '{print $2}')
           wget -q "https://dl-cdn.alpinelinux.org/alpine/latest-stable/releases/aarch64/$ALPINE_FILE" -O alpine.tar.gz
