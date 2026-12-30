@@ -1,4 +1,4 @@
-name: Auto-Build Gowda OS
+name: Auto-Build Gowda OS Desktop
 
 on:
   schedule:
@@ -9,7 +9,7 @@ permissions:
   contents: write
 
 jobs:
-  build-and-release:
+  build-desktop-os:
     runs-on: ubuntu-latest
     steps:
       - name: Checkout GowdaOS repo
@@ -19,7 +19,7 @@ jobs:
         run: |
           sudo apt-get update
           sudo apt-get install -y build-essential bc bison flex libssl-dev libelf-dev \
-            wget curl jq cpio gzip bzip2 libncurses-dev syslinux dosfstools mtools \
+            wget curl jq parted dosfstools e2fsprogs syslinux syslinux-common \
             ca-certificates qemu-utils
 
       - name: Check latest LTS Linux Kernel from kernel.org
@@ -39,7 +39,7 @@ jobs:
             echo "skip=false" >> $GITHUB_OUTPUT
           fi
 
-      - name: Compile Pure Linux Kernel (bzImage)
+      - name: Compile Pure Linux Kernel with 4K+ GPU Drivers (DRM/KMS)
         if: steps.kernel.outputs.skip == 'false'
         run: |
           mkdir -p /tmp/build && cd /tmp/build
@@ -47,57 +47,212 @@ jobs:
           tar -xf linux.tar.xz
           cd linux-*
           make defconfig
+          ./scripts/config --enable CONFIG_DRM
+          ./scripts/config --enable CONFIG_DRM_FBDEV_EMULATION
+          ./scripts/config --enable CONFIG_DRM_VIRTIO_GPU
+          ./scripts/config --enable CONFIG_DRM_BOCHS
+          ./scripts/config --enable CONFIG_DRM_VMWGFX
+          ./scripts/config --enable CONFIG_DRM_SIMPLEDRM
+          make olddefconfig
           make -j$(nproc) bzImage
           cp arch/x86/boot/bzImage /tmp/build/bzImage
 
-      - name: Compile Standalone BusyBox + Build Gowda OS RootFS
+      - name: Build Gowda OS Desktop (4K+ / macOS Dock + Windows Snapping)
         if: steps.kernel.outputs.skip == 'false'
         run: |
           cd /tmp/build
-          wget -q https://busybox.net/downloads/busybox-1.36.1.tar.bz2
-          tar -xf busybox-1.36.1.tar.bz2
-          cd busybox-1.36.1
-          make defconfig
-          sed -i 's/# CONFIG_STATIC is not set/CONFIG_STATIC=y/' .config
-          sed -i 's/CONFIG_TC=y/# CONFIG_TC is not set/' .config
-          make -j$(nproc)
-          make install
+          dd if=/dev/zero of=gowda-desktop.img bs=1M count=1536
+          parted -s gowda-desktop.img mklabel msdos
+          parted -s gowda-desktop.img mkpart primary fat32 1MiB 129MiB
+          parted -s gowda-desktop.img set 1 boot on
+          parted -s gowda-desktop.img mkpart primary ext4 129MiB 100%
 
-          mkdir -p /tmp/build/gowda-rootfs
-          cd /tmp/build/gowda-rootfs
-          mkdir -p bin sbin etc/ssl/certs proc sys usr/bin usr/sbin dev tmp var/log var/spool/cron/crontabs
-          cp -a /tmp/build/busybox-1.36.1/_install/* .
-          cp /etc/ssl/certs/ca-certificates.crt etc/ssl/certs/
-          wget -q -O usr/bin/curl https://github.com/moparisthebest/static-curl/releases/latest/download/curl-amd64
-          chmod +x usr/bin/curl
+          LOOP=$(sudo losetup -Pf --show gowda-desktop.img)
+          sudo mkfs.vfat -F 32 "${LOOP}p1"
+          sudo mkfs.ext4 -F "${LOOP}p2"
 
-          cp "${{ github.workspace }}/rootfs/init" ./init
-          cp "${{ github.workspace }}/rootfs/usr/bin/gowda-update" ./usr/bin/gowda-update
-          cp "${{ github.workspace }}/rootfs/usr/bin/gowda-rollback" ./usr/bin/gowda-rollback
-          chmod +x ./init ./usr/bin/gowda-update ./usr/bin/gowda-rollback
-          echo "0 * * * * /usr/bin/gowda-update >> /var/log/gowda-update.log 2>&1" > var/spool/cron/crontabs/root
+          sudo dd bs=440 count=1 conv=notrunc if=/usr/lib/syslinux/mbr/mbr.bin of="$LOOP"
+          sudo syslinux "${LOOP}p1"
 
-          find . -print0 | cpio --null -ov --format=newc | gzip -9 > /tmp/build/initramfs.cpio.gz
+          sudo mkdir -p /mnt/gowda-boot /mnt/gowda-root
+          sudo mount "${LOOP}p1" /mnt/gowda-boot
+          sudo mount "${LOOP}p2" /mnt/gowda-root
 
-      - name: Build Disk Images (QEMU/UTM, VirtualBox, VMware) & Manifest
-        if: steps.kernel.outputs.skip == 'false'
-        run: |
-          cd /tmp/build
-          dd if=/dev/zero of=gowda-boot.img bs=1M count=128
-          mkfs.vfat -F 32 gowda-boot.img
-          syslinux gowda-boot.img
-          mcopy -i gowda-boot.img bzImage ::/bzImage
-          mcopy -i gowda-boot.img initramfs.cpio.gz ::/initramfs.cpio.gz
-          mcopy -i gowda-boot.img "${{ github.workspace }}/syslinux.cfg" ::/syslinux.cfg
+          sudo cp /tmp/build/bzImage /mnt/gowda-boot/bzImage
+          sudo cp "${{ github.workspace }}/syslinux.cfg" /mnt/gowda-boot/syslinux.cfg
 
-          qemu-img convert -f raw -O vdi gowda-boot.img gowda-boot.vdi
-          qemu-img convert -f raw -O vmdk gowda-boot.img gowda-boot.vmdk
+          ALPINE_FILE=$(curl -fsSL https://dl-cdn.alpinelinux.org/alpine/latest-stable/releases/x86_64/latest-releases.yaml \
+            | grep -m1 'alpine-minirootfs-.*-x86_64.tar.gz' | awk '{print $2}')
+          wget -q "https://dl-cdn.alpinelinux.org/alpine/latest-stable/releases/x86_64/$ALPINE_FILE" -O alpine.tar.gz
+          sudo tar -xzf alpine.tar.gz -C /mnt/gowda-root
+
+          sudo cp /etc/resolv.conf /mnt/gowda-root/etc/resolv.conf
+          sudo mount --bind /dev /mnt/gowda-root/dev
+          sudo mount -t proc proc /mnt/gowda-root/proc
+          sudo mount -t sysfs sys /mnt/gowda-root/sys
+
+          sudo chroot /mnt/gowda-root /bin/sh -e << 'CHROOT'
+          sed -i '/community/s/^#//' /etc/apk/repositories
+          apk update
+          apk add alpine-base openrc eudev dbus xorg-server xrandr mesa-dri-gallium \
+            xf86-video-fbdev xf86-video-vesa xf86-video-vmware xf86-input-libinput \
+            xfce4 xfce4-terminal xfce4-taskmanager xfce4-whiskermenu-plugin \
+            xfce4-docklike-plugin lightdm lightdm-gtk-greeter \
+            papirus-icon-theme font-dejavu font-noto curl ca-certificates dhcpcd sudo
+
+          echo "gowda" > /etc/hostname
+          cat << 'OSREL' > /etc/os-release
+          NAME="Gowda OS"
+          ID=gowda
+          VERSION_ID="1.0"
+          PRETTY_NAME="Gowda OS Desktop"
+          OSREL
+
+          cat << 'FSTAB' > /etc/fstab
+          /dev/sda2 / ext4 defaults 0 1
+          /dev/sda1 /boot vfat defaults 0 2
+          FSTAB
+
+          adduser -D -s /bin/sh Gowda
+          echo "Gowda:Gowda@Linux" | chpasswd
+          addgroup Gowda wheel
+          addgroup Gowda video
+          addgroup Gowda input
+          echo "%wheel ALL=(ALL:ALL) NOPASSWD: ALL" > /etc/sudoers.d/wheel
+
+          mkdir -p /home/Gowda/.config/xfce4/xfconf/xfce-perchannel-xml
+
+          # 1. macOS-style left buttons + shadows + Windows edge snap
+          cat << 'XFWM' > /home/Gowda/.config/xfce4/xfconf/xfce-perchannel-xml/xfwm4.xml
+          <?xml version="1.0" encoding="UTF-8"?>
+          <channel name="xfwm4" version="1.0">
+            <property name="general" type="empty">
+              <property name="button_layout" type="string" value="CMH|O"/>
+              <property name="use_compositing" type="bool" value="true"/>
+              <property name="show_frame_shadow" type="bool" value="true"/>
+              <property name="tile_on_move" type="bool" value="true"/>
+              <property name="snap_to_border" type="bool" value="true"/>
+              <property name="snap_to_windows" type="bool" value="true"/>
+            </property>
+          </channel>
+          XFWM
+
+          # 2. Windows-style snapping keyboard shortcuts (Super + Arrows)
+          cat << 'KEYS' > /home/Gowda/.config/xfce4/xfconf/xfce-perchannel-xml/xfce4-keyboard-shortcuts.xml
+          <?xml version="1.0" encoding="UTF-8"?>
+          <channel name="xfce4-keyboard-shortcuts" version="1.0">
+            <property name="xfwm4" type="empty">
+              <property name="custom" type="empty">
+                <property name="&lt;Super&gt;Left" type="string" value="tile_left_key"/>
+                <property name="&lt;Super&gt;Right" type="string" value="tile_right_key"/>
+                <property name="&lt;Super&gt;Up" type="string" value="maximize_window_key"/>
+                <property name="&lt;Super&gt;Down" type="string" value="hide_window_key"/>
+                <property name="override" type="bool" value="true"/>
+              </property>
+            </property>
+            <property name="commands" type="empty">
+              <property name="custom" type="empty">
+                <property name="&lt;Super&gt;space" type="string" value="xfce4-popup-whiskermenu"/>
+                <property name="&lt;Control&gt;&lt;Shift&gt;Escape" type="string" value="xfce4-taskmanager"/>
+                <property name="override" type="bool" value="true"/>
+              </property>
+            </property>
+          </channel>
+          KEYS
+
+          # 3. Slim top bar (Panel 1) + Centered floating bottom dock (Panel 2)
+          cat << 'PANEL' > /home/Gowda/.config/xfce4/xfconf/xfce-perchannel-xml/xfce4-panel.xml
+          <?xml version="1.0" encoding="UTF-8"?>
+          <channel name="xfce4-panel" version="1.0">
+            <property name="configver" type="int" value="2"/>
+            <property name="panels" type="array">
+              <value type="int" value="1"/>
+              <value type="int" value="2"/>
+              <property name="panel-1" type="empty">
+                <property name="position" type="string" value="p=6;x=0;y=0"/>
+                <property name="length" type="uint" value="100"/>
+                <property name="position-locked" type="bool" value="true"/>
+                <property name="size" type="uint" value="26"/>
+                <property name="plugin-ids" type="array">
+                  <value type="int" value="1"/>
+                  <value type="int" value="2"/>
+                  <value type="int" value="3"/>
+                  <value type="int" value="4"/>
+                </property>
+              </property>
+              <property name="panel-2" type="empty">
+                <property name="position" type="string" value="p=10;x=0;y=0"/>
+                <property name="length" type="uint" value="1"/>
+                <property name="length-adjust" type="bool" value="true"/>
+                <property name="position-locked" type="bool" value="true"/>
+                <property name="size" type="uint" value="52"/>
+                <property name="autohide-behavior" type="uint" value="1"/>
+                <property name="plugin-ids" type="array">
+                  <value type="int" value="5"/>
+                </property>
+              </property>
+            </property>
+            <property name="plugins" type="empty">
+              <property name="plugin-1" type="string" value="whiskermenu"/>
+              <property name="plugin-2" type="string" value="separator">
+                <property name="expand" type="bool" value="true"/>
+                <property name="style" type="uint" value="0"/>
+              </property>
+              <property name="plugin-3" type="string" value="systray"/>
+              <property name="plugin-4" type="string" value="clock"/>
+              <property name="plugin-5" type="string" value="docklike"/>
+            </property>
+          </channel>
+          PANEL
+
+          # 4. Crisp fonts & modern Papirus-Dark icons
+          cat << 'XSET' > /home/Gowda/.config/xfce4/xfconf/xfce-perchannel-xml/xsettings.xml
+          <?xml version="1.0" encoding="UTF-8"?>
+          <channel name="xsettings" version="1.0">
+            <property name="Net" type="empty">
+              <property name="IconThemeName" type="string" value="Papirus-Dark"/>
+            </property>
+            <property name="Xft" type="empty">
+              <property name="Antialias" type="int" value="1"/>
+              <property name="Hinting" type="int" value="1"/>
+              <property name="HintStyle" type="string" value="hintslight"/>
+              <property name="RGBA" type="string" value="rgb"/>
+            </property>
+          </channel>
+          XSET
+
+          chown -R Gowda:Gowda /home/Gowda/.config
+
+          sed -i 's/^#autologin-user=.*/autologin-user=Gowda/' /etc/lightdm/lightdm.conf
+          sed -i 's/^#autologin-session=.*/autologin-session=xfce/' /etc/lightdm/lightdm.conf
+
+          rc-update add devfs sysinit
+          rc-update add dmesg sysinit
+          rc-update add udev sysinit
+          rc-update add udev-trigger sysinit
+          rc-update add hostname boot
+          rc-update add dhcpcd default
+          rc-update add dbus default
+          rc-update add lightdm default
+          rc-update add crond default
+          CHROOT
+
+          sudo cp "${{ github.workspace }}/rootfs/usr/bin/gowda-update" /mnt/gowda-root/usr/bin/gowda-update
+          sudo cp "${{ github.workspace }}/rootfs/usr/bin/gowda-rollback" /mnt/gowda-root/usr/bin/gowda-rollback
+          sudo chmod +x /mnt/gowda-root/usr/bin/gowda-update /mnt/gowda-root/usr/bin/gowda-rollback
+          echo "0 * * * * /usr/bin/gowda-update >> /var/log/gowda-update.log 2>&1" | sudo tee /mnt/gowda-root/etc/crontabs/root
+
+          sudo umount /mnt/gowda-root/dev /mnt/gowda-root/proc /mnt/gowda-root/sys
+          sudo umount /mnt/gowda-boot /mnt/gowda-root
+          sudo losetup -d "$LOOP"
+
+          qemu-img convert -f raw -O vdi gowda-desktop.img gowda-desktop.vdi
+          qemu-img convert -f raw -O vmdk gowda-desktop.img gowda-desktop.vmdk
 
           cat << MANIFEST > manifest.txt
           OS_VERSION="${{ steps.kernel.outputs.version }}"
           KERNEL_VERSION="${{ steps.kernel.outputs.version }}"
           KERNEL_SHA256="$(sha256sum bzImage | awk '{print $1}')"
-          ROOTFS_SHA256="$(sha256sum initramfs.cpio.gz | awk '{print $1}')"
           MANIFEST
 
       - name: Publish GitHub Release
@@ -109,10 +264,8 @@ jobs:
           gh release delete "$TAG" --yes 2>/dev/null || true
           gh release create "$TAG" \
             /tmp/build/bzImage \
-            /tmp/build/initramfs.cpio.gz \
             /tmp/build/manifest.txt \
-            /tmp/build/gowda-boot.img \
-            /tmp/build/gowda-boot.vdi \
-            /tmp/build/gowda-boot.vmdk \
-            --title "Gowda OS $TAG (Pure Linux)" \
-            --notes "Automated build of pure Gowda OS with Linux Kernel ${{ steps.kernel.outputs.version }}. Includes images for QEMU/UTM (.img), VirtualBox (.vdi), and VMware (.vmdk)."
+            /tmp/build/gowda-desktop.vdi \
+            /tmp/build/gowda-desktop.vmdk \
+            --title "Gowda OS Desktop $TAG (4K+)" \
+            --notes "4K+ Gowda OS Desktop: slim top bar, centered floating dock, left window buttons, Windows snapping (Super+Arrows), and custom Linux Kernel ${{ steps.kernel.outputs.version }}. Login: Gowda / Gowda@Linux."

@@ -1,49 +1,40 @@
 #!/bin/sh
 UPDATE_SERVER="https://github.com/gowdacode/GowdaOS/releases/latest/download"
-CURRENT_OS_VER=$(cat /boot/os_version.txt 2>/dev/null || uname -r)
+CURRENT_K_VER="$(uname -r)"
 
-echo "[gowda-update] Checking GitHub for latest Gowda OS (current: $CURRENT_OS_VER)..."
+echo "[gowda-update] 1/2 Updating all desktop & security packages..."
+apk update && apk upgrade --available
 
+echo "[gowda-update] 2/2 Checking GitHub for latest Gowda OS Linux Kernel (current: $CURRENT_K_VER)..."
 curl -fsSL -A "GowdaOS" --connect-timeout 8 -o /tmp/manifest.txt "$UPDATE_SERVER/manifest.txt" 2>/dev/null || {
-    echo "[gowda-update] Update server unreachable. Skipping."
+    echo "[gowda-update] Kernel server unreachable. Skipping kernel check."
     exit 0
 }
 
 . /tmp/manifest.txt
 
-if [ "$OS_VERSION" = "$CURRENT_OS_VER" ]; then
-    echo "[gowda-update] Gowda OS (kernel + all packages) is already up to date ($CURRENT_OS_VER)."
+if [ "$KERNEL_VERSION" = "$CURRENT_K_VER" ]; then
+    echo "[gowda-update] Kernel is already up to date ($CURRENT_K_VER)."
     rm -f /tmp/manifest.txt
     exit 0
 fi
 
-echo "[gowda-update] New synced release found: $OS_VERSION (Kernel $KERNEL_VERSION)!"
-echo "[gowda-update] Downloading kernel + all packages over HTTPS..."
-
-curl -fsSL -A "GowdaOS" -o /boot/bzImage.new "$UPDATE_SERVER/bzImage" && \
-curl -fsSL -A "GowdaOS" -o /boot/initramfs.cpio.gz.new "$UPDATE_SERVER/initramfs.cpio.gz" || {
-    echo "[gowda-update] Download failed. Cleaning up."
-    rm -f /boot/bzImage.new /boot/initramfs.cpio.gz.new /tmp/manifest.txt
+echo "[gowda-update] New kernel found: $KERNEL_VERSION! Downloading over HTTPS..."
+curl -fsSL -A "GowdaOS" -o /boot/bzImage.new "$UPDATE_SERVER/bzImage" || {
+    echo "[gowda-update] Download failed."
+    rm -f /boot/bzImage.new /tmp/manifest.txt
     exit 1
 }
 
 ACTUAL_K_SHA=$(sha256sum /boot/bzImage.new | awk '{print $1}')
-ACTUAL_R_SHA=$(sha256sum /boot/initramfs.cpio.gz.new | awk '{print $1}')
-
-if [ "$ACTUAL_K_SHA" != "$KERNEL_SHA256" ] || [ "$ACTUAL_R_SHA" != "$ROOTFS_SHA256" ]; then
-    echo "[gowda-update] SECURITY ALERT: SHA-256 mismatch! Update blocked."
-    rm -f /boot/bzImage.new /boot/initramfs.cpio.gz.new /tmp/manifest.txt
+if [ "$ACTUAL_K_SHA" != "$KERNEL_SHA256" ]; then
+    echo "[gowda-update] SECURITY ALERT: SHA-256 mismatch! Kernel update blocked."
+    rm -f /boot/bzImage.new /tmp/manifest.txt
     exit 1
 fi
 
 [ -f /boot/bzImage ] && cp /boot/bzImage /boot/bzImage.bak
-[ -f /boot/initramfs.cpio.gz ] && cp /boot/initramfs.cpio.gz /boot/initramfs.cpio.gz.bak
-
 mv /boot/bzImage.new /boot/bzImage
-mv /boot/initramfs.cpio.gz.new /boot/initramfs.cpio.gz
-echo "$OS_VERSION" > /boot/os_version.txt
 rm -f /tmp/manifest.txt
 sync
-
-echo "[gowda-update] SUCCESS! Gowda OS $OS_VERSION verified and synced."
-echo "[gowda-update] Run 'reboot -f' to boot into $OS_VERSION."
+echo "[gowda-update] SUCCESS! Kernel $KERNEL_VERSION verified & saved. Reboot to apply."
