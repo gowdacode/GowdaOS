@@ -1,4 +1,4 @@
-name: Auto-Build Gowda OS Desktop
+name: Auto-Build Gowda OS Universal
 
 on:
   schedule:
@@ -9,18 +9,18 @@ permissions:
   contents: write
 
 jobs:
-  build-desktop-os:
+  build-universal-os:
     runs-on: ubuntu-latest
     steps:
       - name: Checkout GowdaOS repo
         uses: actions/checkout@v4
 
-      - name: Install build tools
+      - name: Install build & dual-boot tools
         run: |
           sudo apt-get update
           sudo apt-get install -y build-essential bc bison flex libssl-dev libelf-dev \
-            wget curl jq parted dosfstools e2fsprogs syslinux syslinux-common \
-            ca-certificates qemu-utils
+            wget curl jq parted dosfstools e2fsprogs grub-pc-bin grub-efi-amd64-bin \
+            grub2-common ca-certificates qemu-utils gzip
 
       - name: Check latest LTS Linux Kernel from kernel.org
         id: kernel
@@ -39,7 +39,7 @@ jobs:
             echo "skip=false" >> $GITHUB_OUTPUT
           fi
 
-      - name: Compile Pure Linux Kernel with 4K+ GPU Drivers (DRM/KMS)
+      - name: Compile Universal Linux Kernel (4K+ GPU, NVMe, USB, Wi-Fi, VMs)
         if: steps.kernel.outputs.skip == 'false'
         run: |
           mkdir -p /tmp/build && cd /tmp/build
@@ -47,40 +47,69 @@ jobs:
           tar -xf linux.tar.xz
           cd linux-*
           make defconfig
+          # 4K+ Display & VM + Real Laptop GPU drivers
           ./scripts/config --enable CONFIG_DRM
           ./scripts/config --enable CONFIG_DRM_FBDEV_EMULATION
           ./scripts/config --enable CONFIG_DRM_VIRTIO_GPU
           ./scripts/config --enable CONFIG_DRM_BOCHS
           ./scripts/config --enable CONFIG_DRM_VMWGFX
           ./scripts/config --enable CONFIG_DRM_SIMPLEDRM
+          ./scripts/config --enable CONFIG_DRM_I915
+          ./scripts/config --enable CONFIG_DRM_AMDGPU
+          # Storage & USB booting on real PCs
+          ./scripts/config --enable CONFIG_BLK_DEV_NVME
+          ./scripts/config --enable CONFIG_USB_STORAGE
+          ./scripts/config --enable CONFIG_USB_UAS
+          ./scripts/config --enable CONFIG_EFI
+          ./scripts/config --enable CONFIG_EFI_STUB
+          ./scripts/config --enable CONFIG_FB_EFI
+          # Wi-Fi & Audio essentials
+          ./scripts/config --enable CONFIG_WLAN
+          ./scripts/config --enable CONFIG_MAC80211
+          ./scripts/config --enable CONFIG_CFG80211
           make olddefconfig
           make -j$(nproc) bzImage
           cp arch/x86/boot/bzImage /tmp/build/bzImage
 
-      - name: Build Gowda OS Desktop (4K+ / macOS Dock + Windows Snapping)
+      - name: Build Universal GPT Disk (BIOS + UEFI) with Gowda OS Desktop
         if: steps.kernel.outputs.skip == 'false'
         run: |
           cd /tmp/build
-          dd if=/dev/zero of=gowda-desktop.img bs=1M count=1536
-          parted -s gowda-desktop.img mklabel msdos
-          parted -s gowda-desktop.img mkpart primary fat32 1MiB 129MiB
-          parted -s gowda-desktop.img set 1 boot on
-          parted -s gowda-desktop.img mkpart primary ext4 129MiB 100%
+          dd if=/dev/zero of=gowda-universal.img bs=1M count=2048
+          parted -s gowda-universal.img mklabel gpt
+          parted -s gowda-universal.img mkpart bios_boot 1MiB 3MiB
+          parted -s gowda-universal.img set 1 bios_grub on
+          parted -s gowda-universal.img mkpart ESP fat32 3MiB 259MiB
+          parted -s gowda-universal.img set 2 esp on
+          parted -s gowda-universal.img mkpart primary ext4 259MiB 100%
 
-          LOOP=$(sudo losetup -Pf --show gowda-desktop.img)
-          sudo mkfs.vfat -F 32 "${LOOP}p1"
-          sudo mkfs.ext4 -F "${LOOP}p2"
+          LOOP=$(sudo losetup -Pf --show gowda-universal.img)
+          sudo mkfs.vfat -F 32 "${LOOP}p2"
+          sudo mkfs.ext4 -F "${LOOP}p3"
 
-          sudo dd bs=440 count=1 conv=notrunc if=/usr/lib/syslinux/mbr/mbr.bin of="$LOOP"
-          sudo syslinux "${LOOP}p1"
+          sudo mkdir -p /mnt/gowda-root
+          sudo mount "${LOOP}p3" /mnt/gowda-root
+          sudo mkdir -p /mnt/gowda-root/boot
+          sudo mount "${LOOP}p2" /mnt/gowda-root/boot
 
-          sudo mkdir -p /mnt/gowda-boot /mnt/gowda-root
-          sudo mount "${LOOP}p1" /mnt/gowda-boot
-          sudo mount "${LOOP}p2" /mnt/gowda-root
+          # Install custom Linux Kernel & GRUB (both Legacy BIOS + Modern UEFI)
+          sudo cp /tmp/build/bzImage /mnt/gowda-root/boot/bzImage
+          sudo mkdir -p /mnt/gowda-root/boot/grub
+          ROOT_UUID=$(sudo blkid -s UUID -o value "${LOOP}p3")
+          sudo tee /mnt/gowda-root/boot/grub/grub.cfg > /dev/null << GRUBCFG
+          set timeout=5
+          set default=0
 
-          sudo cp /tmp/build/bzImage /mnt/gowda-boot/bzImage
-          sudo cp "${{ github.workspace }}/syslinux.cfg" /mnt/gowda-boot/syslinux.cfg
+          menuentry "Gowda OS Desktop" {
+              linux /boot/bzImage root=UUID=${ROOT_UUID} rw rootwait quiet
+          }
+          GRUBCFG
 
+          sudo grub-install --target=i386-pc --boot-directory=/mnt/gowda-root/boot "$LOOP"
+          sudo grub-install --target=x86_64-efi --efi-directory=/mnt/gowda-root/boot \
+            --boot-directory=/mnt/gowda-root/boot --removable --no-nvram
+
+          # Install desktop userland + real hardware firmware
           ALPINE_FILE=$(curl -fsSL https://dl-cdn.alpinelinux.org/alpine/latest-stable/releases/x86_64/latest-releases.yaml \
             | grep -m1 'alpine-minirootfs-.*-x86_64.tar.gz' | awk '{print $2}')
           wget -q "https://dl-cdn.alpinelinux.org/alpine/latest-stable/releases/x86_64/$ALPINE_FILE" -O alpine.tar.gz
@@ -94,10 +123,10 @@ jobs:
           sudo chroot /mnt/gowda-root /bin/sh -e << 'CHROOT'
           sed -i '/community/s/^#//' /etc/apk/repositories
           apk update
-          apk add alpine-base openrc eudev dbus xorg-server xrandr mesa-dri-gallium \
-            xf86-video-fbdev xf86-video-vesa xf86-video-vmware xf86-input-libinput \
-            xfce4 xfce4-terminal xfce4-taskmanager xfce4-whiskermenu-plugin \
-            xfce4-docklike-plugin lightdm lightdm-gtk-greeter \
+          apk add alpine-base openrc eudev dbus linux-firmware xorg-server xrandr \
+            mesa-dri-gallium xf86-video-fbdev xf86-video-vesa xf86-video-vmware \
+            xf86-input-libinput xfce4 xfce4-terminal xfce4-taskmanager \
+            xfce4-whiskermenu-plugin xfce4-docklike-plugin lightdm lightdm-gtk-greeter \
             papirus-icon-theme font-dejavu font-noto curl ca-certificates dhcpcd sudo
 
           echo "gowda" > /etc/hostname
@@ -108,11 +137,6 @@ jobs:
           PRETTY_NAME="Gowda OS Desktop"
           OSREL
 
-          cat << 'FSTAB' > /etc/fstab
-          /dev/sda2 / ext4 defaults 0 1
-          /dev/sda1 /boot vfat defaults 0 2
-          FSTAB
-
           adduser -D -s /bin/sh Gowda
           echo "Gowda:Gowda@Linux" | chpasswd
           addgroup Gowda wheel
@@ -122,7 +146,6 @@ jobs:
 
           mkdir -p /home/Gowda/.config/xfce4/xfconf/xfce-perchannel-xml
 
-          # 1. macOS-style left buttons + shadows + Windows edge snap
           cat << 'XFWM' > /home/Gowda/.config/xfce4/xfconf/xfce-perchannel-xml/xfwm4.xml
           <?xml version="1.0" encoding="UTF-8"?>
           <channel name="xfwm4" version="1.0">
@@ -137,7 +160,6 @@ jobs:
           </channel>
           XFWM
 
-          # 2. Windows-style snapping keyboard shortcuts (Super + Arrows)
           cat << 'KEYS' > /home/Gowda/.config/xfce4/xfconf/xfce-perchannel-xml/xfce4-keyboard-shortcuts.xml
           <?xml version="1.0" encoding="UTF-8"?>
           <channel name="xfce4-keyboard-shortcuts" version="1.0">
@@ -160,7 +182,6 @@ jobs:
           </channel>
           KEYS
 
-          # 3. Slim top bar (Panel 1) + Centered floating bottom dock (Panel 2)
           cat << 'PANEL' > /home/Gowda/.config/xfce4/xfconf/xfce-perchannel-xml/xfce4-panel.xml
           <?xml version="1.0" encoding="UTF-8"?>
           <channel name="xfce4-panel" version="1.0">
@@ -205,7 +226,6 @@ jobs:
           </channel>
           PANEL
 
-          # 4. Crisp fonts & modern Papirus-Dark icons
           cat << 'XSET' > /home/Gowda/.config/xfce4/xfconf/xfce-perchannel-xml/xsettings.xml
           <?xml version="1.0" encoding="UTF-8"?>
           <channel name="xsettings" version="1.0">
@@ -222,7 +242,6 @@ jobs:
           XSET
 
           chown -R Gowda:Gowda /home/Gowda/.config
-
           sed -i 's/^#autologin-user=.*/autologin-user=Gowda/' /etc/lightdm/lightdm.conf
           sed -i 's/^#autologin-session=.*/autologin-session=xfce/' /etc/lightdm/lightdm.conf
 
@@ -243,11 +262,12 @@ jobs:
           echo "0 * * * * /usr/bin/gowda-update >> /var/log/gowda-update.log 2>&1" | sudo tee /mnt/gowda-root/etc/crontabs/root
 
           sudo umount /mnt/gowda-root/dev /mnt/gowda-root/proc /mnt/gowda-root/sys
-          sudo umount /mnt/gowda-boot /mnt/gowda-root
+          sudo umount /mnt/gowda-root/boot /mnt/gowda-root
           sudo losetup -d "$LOOP"
 
-          qemu-img convert -f raw -O vdi gowda-desktop.img gowda-desktop.vdi
-          qemu-img convert -f raw -O vmdk gowda-desktop.img gowda-desktop.vmdk
+          qemu-img convert -f raw -O vdi gowda-universal.img gowda-desktop.vdi
+          qemu-img convert -f raw -O vmdk gowda-universal.img gowda-desktop.vmdk
+          gzip -k gowda-universal.img
 
           cat << MANIFEST > manifest.txt
           OS_VERSION="${{ steps.kernel.outputs.version }}"
@@ -265,7 +285,8 @@ jobs:
           gh release create "$TAG" \
             /tmp/build/bzImage \
             /tmp/build/manifest.txt \
+            /tmp/build/gowda-universal.img.gz \
             /tmp/build/gowda-desktop.vdi \
             /tmp/build/gowda-desktop.vmdk \
-            --title "Gowda OS Desktop $TAG (4K+)" \
-            --notes "4K+ Gowda OS Desktop: slim top bar, centered floating dock, left window buttons, Windows snapping (Super+Arrows), and custom Linux Kernel ${{ steps.kernel.outputs.version }}. Login: Gowda / Gowda@Linux."
+            --title "Gowda OS Universal $TAG (BIOS + UEFI + 4K+)" \
+            --notes "Universal x86_64 Gowda OS Desktop: boots on real PCs (USB/BIOS/UEFI), VirtualBox (.vdi), VMware (.vmdk), and QEMU. Login: Gowda / Gowda@Linux."
