@@ -91,7 +91,7 @@ jobs:
           sudo chroot /mnt/gowda-root /bin/sh -e << 'CHROOT'
           sed -i '/community/s/^#//' /etc/apk/repositories
           apk update
-          apk add alpine-base openrc eudev dbus linux-firmware xorg-server xrandr mesa-dri-gallium xf86-video-fbdev xf86-video-vesa xf86-video-vmware xf86-input-libinput xfce4 xfce4-terminal xfce4-taskmanager xfce4-whiskermenu-plugin xfce4-docklike-plugin lightdm lightdm-gtk-greeter papirus-icon-theme font-dejavu font-noto curl ca-certificates dhcpcd sudo parted e2fsprogs-extra util-linux zenity grub grub-bios grub-efi
+          apk add alpine-base openrc eudev dbus elogind polkit-elogind linux-firmware xorg-server xrandr mesa-dri-gallium xf86-video-fbdev xf86-video-vesa xf86-video-vmware xf86-input-libinput xfce4 xfce4-terminal xfce4-taskmanager xfce4-whiskermenu-plugin xfce4-docklike-plugin lightdm lightdm-gtk-greeter papirus-icon-theme font-dejavu font-noto curl ca-certificates dhcpcd sudo parted e2fsprogs-extra util-linux zenity grub grub-bios grub-efi
           echo "gowda" > /etc/hostname
           printf 'NAME="Gowda OS"\nID=gowda\nVERSION_ID="1.0"\nPRETTY_NAME="Gowda OS Desktop"\n' > /etc/os-release
           adduser -D -s /bin/sh Gowda
@@ -107,7 +107,7 @@ jobs:
           sed -i 's/^#autologin-user=.*/autologin-user=Gowda/' /etc/lightdm/lightdm.conf
           sed -i 's/^#autologin-session=.*/autologin-session=xfce/' /etc/lightdm/lightdm.conf
           rc-update add devfs sysinit && rc-update add dmesg sysinit && rc-update add udev sysinit && rc-update add udev-trigger sysinit
-          rc-update add hostname boot && rc-update add dhcpcd default && rc-update add dbus default && rc-update add lightdm default && rc-update add crond default
+          rc-update add hostname boot && rc-update add dhcpcd default && rc-update add dbus default && rc-update add elogind default && rc-update add lightdm default && rc-update add crond default
           CHROOT
 
           sudo cp "${{ github.workspace }}/rootfs/usr/bin/gowda-"* /mnt/gowda-root/usr/bin/
@@ -203,7 +203,7 @@ jobs:
           sudo chroot /mnt/gowda-root /bin/sh -e << 'CHROOT'
           sed -i '/community/s/^#//' /etc/apk/repositories
           apk update
-          apk add alpine-base openrc eudev dbus linux-firmware xorg-server xrandr mesa-dri-gallium xf86-video-fbdev xf86-input-libinput xfce4 xfce4-terminal xfce4-taskmanager xfce4-whiskermenu-plugin xfce4-docklike-plugin lightdm lightdm-gtk-greeter papirus-icon-theme font-dejavu font-noto curl ca-certificates dhcpcd sudo parted e2fsprogs-extra util-linux zenity grub grub-efi
+          apk add alpine-base openrc eudev dbus elogind polkit-elogind linux-firmware xorg-server xrandr mesa-dri-gallium xf86-video-fbdev xf86-input-libinput xfce4 xfce4-terminal xfce4-taskmanager xfce4-whiskermenu-plugin xfce4-docklike-plugin lightdm lightdm-gtk-greeter papirus-icon-theme font-dejavu font-noto curl ca-certificates dhcpcd sudo parted e2fsprogs-extra util-linux zenity grub grub-efi
           echo "gowda" > /etc/hostname
           printf 'NAME="Gowda OS"\nID=gowda\nVERSION_ID="1.0"\nPRETTY_NAME="Gowda OS Desktop (ARM64)"\n' > /etc/os-release
           adduser -D -s /bin/sh Gowda
@@ -219,7 +219,7 @@ jobs:
           sed -i 's/^#autologin-user=.*/autologin-user=Gowda/' /etc/lightdm/lightdm.conf
           sed -i 's/^#autologin-session=.*/autologin-session=xfce/' /etc/lightdm/lightdm.conf
           rc-update add devfs sysinit && rc-update add dmesg sysinit && rc-update add udev sysinit && rc-update add udev-trigger sysinit
-          rc-update add hostname boot && rc-update add dhcpcd default && rc-update add dbus default && rc-update add lightdm default && rc-update add crond default
+          rc-update add hostname boot && rc-update add dhcpcd default && rc-update add dbus default && rc-update add elogind default && rc-update add lightdm default && rc-update add crond default
           CHROOT
 
           sudo cp "${{ github.workspace }}/rootfs/usr/bin/gowda-"* /mnt/gowda-root/usr/bin/
