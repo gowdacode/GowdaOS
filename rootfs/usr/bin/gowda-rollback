@@ -1,9 +1,13 @@
 #!/bin/sh
-if [ ! -f /boot/bzImage.bak ] || [ ! -f /boot/initramfs.cpio.gz.bak ]; then
-    echo "[gowda-rollback] No backup found to restore."
+if [ "$(uname -m)" = "aarch64" ]; then
+    K="/boot/Image"
+else
+    K="/boot/bzImage"
+fi
+if [ ! -f "${K}.bak" ]; then
+    echo "[gowda-rollback] No backup kernel found to restore."
     exit 1
 fi
-cp /boot/bzImage.bak /boot/bzImage
-cp /boot/initramfs.cpio.gz.bak /boot/initramfs.cpio.gz
+cp "${K}.bak" "$K"
 sync
-echo "[gowda-rollback] Previous kernel + packages restored. Run 'reboot -f'."
+echo "[gowda-rollback] Previous kernel restored to $K. Reboot to apply."

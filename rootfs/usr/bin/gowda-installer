@@ -63,7 +63,9 @@ sudo mount "$P2" /mnt/install-root/boot
 
 sudo cp -a /bin /etc /home /lib /root /sbin /usr /var /mnt/install-root/ 2>/dev/null || true
 sudo mkdir -p /mnt/install-root/dev /mnt/install-root/proc /mnt/install-root/sys /mnt/install-root/tmp /mnt/install-root/run /mnt/install-root/mnt
-sudo cp /boot/bzImage /mnt/install-root/boot/bzImage
+ARCH=$(uname -m)
+if [ "$ARCH" = "aarch64" ]; then KNAME="Image"; else KNAME="bzImage"; fi
+sudo cp "/boot/$KNAME" "/mnt/install-root/boot/$KNAME"
 
 echo "80"; echo "# Installing GRUB bootloader (BIOS + UEFI)..."
 NEW_UUID=$(sudo blkid -s UUID -o value "$P3")
@@ -73,13 +75,16 @@ set timeout=5
 set default=0
 
 menuentry "Gowda OS Desktop" {
-    linux /boot/bzImage root=UUID=${NEW_UUID} rw rootwait quiet
+    linux /boot/${KNAME} root=UUID=${NEW_UUID} rw rootwait quiet
 }
 GRUBCFG
 
 sudo grub-install --target=i386-pc --boot-directory=/mnt/install-root/boot "$TARGET" >/dev/null 2>&1 || true
-sudo grub-install --target=x86_64-efi --efi-directory=/mnt/install-root/boot \
-    --boot-directory=/mnt/install-root/boot --removable --no-nvram >/dev/null 2>&1 || true
+if [ "$ARCH" = "aarch64" ]; then
+    sudo grub-install --target=arm64-efi --efi-directory=/mnt/install-root/boot --boot-directory=/mnt/install-root/boot --removable --no-nvram >/dev/null 2>&1 || true
+else
+    sudo grub-install --target=x86_64-efi --efi-directory=/mnt/install-root/boot --boot-directory=/mnt/install-root/boot --removable --no-nvram >/dev/null 2>&1 || true
+fi
 
 sudo touch /mnt/install-root/home/Gowda/.config/.gowda-storage-done 2>/dev/null || true
 sudo umount /mnt/install-root/boot /mnt/install-root
