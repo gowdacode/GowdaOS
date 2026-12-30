@@ -118,9 +118,9 @@ jobs:
           sudo umount /mnt/gowda-root/dev /mnt/gowda-root/proc /mnt/gowda-root/sys
           sudo umount /mnt/gowda-root/boot /mnt/gowda-root
           sudo losetup -d "$LOOP"
-          qemu-img convert -f raw -O vdi gowda-universal.img gowda-desktop.vdi.gz
-          qemu-img convert -f raw -O vmdk gowda-universal.img gowda-desktop.vmdk.gz
-          gzip -f gowda-universal.img gowda-desktop.vdi.gz gowda-desktop.vmdk.gz
+          qemu-img convert -f raw -O vdi gowda-universal.img gowda-desktop.vdi
+          qemu-img convert -f raw -O vmdk gowda-universal.img gowda-desktop.vmdk
+          gzip -f gowda-universal.img gowda-desktop.vdi gowda-desktop.vmdk
           printf 'OS_VERSION="%s"\nKERNEL_VERSION="%s"\nKERNEL_SHA256="%s"\n' "${{ steps.kernel.outputs.version }}" "${{ steps.kernel.outputs.version }}" "$(sha256sum bzImage | awk '{print $1}')" > manifest.txt
 
       - name: Publish GitHub Release
