@@ -1,0 +1,114 @@
+name: Auto-Build Gowda OS
+
+on:
+  schedule:
+    - cron: '0 0 * * 0'   # Runs automatically every Sunday
+  workflow_dispatch:       # Lets you trigger a build manually anytime
+
+permissions:
+  contents: write
+
+jobs:
+  build-and-release:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout GowdaOS repo
+        uses: actions/checkout@v4
+
+      - name: Install build tools
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y build-essential bc bison flex libssl-dev libelf-dev \
+            wget curl jq cpio gzip bzip2 libncurses-dev syslinux dosfstools mtools ca-certificates
+
+      - name: Check latest LTS Linux Kernel from kernel.org
+        id: kernel
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          RELEASE_JSON=$(curl -fsSL https://www.kernel.org/releases.json)
+          KERNEL_VER=$(echo "$RELEASE_JSON" | jq -r '.releases[] | select(.moniker=="longterm") | .version' | head -n 1)
+          KERNEL_URL=$(echo "$RELEASE_JSON" | jq -r '.releases[] | select(.moniker=="longterm") | .source' | head -n 1)
+          echo "version=$KERNEL_VER" >> $GITHUB_OUTPUT
+          echo "url=$KERNEL_URL" >> $GITHUB_OUTPUT
+          echo "Latest LTS Linux Kernel: $KERNEL_VER ($KERNEL_URL)"
+
+          if [ "${{ github.event_name }}" = "schedule" ] && gh release view "v$KERNEL_VER" >/dev/null 2>&1; then
+            echo "skip=true" >> $GITHUB_OUTPUT
+            echo "Release v$KERNEL_VER already exists. Skipping."
+          else
+            echo "skip=false" >> $GITHUB_OUTPUT
+          fi
+
+      - name: Compile Pure Linux Kernel (bzImage)
+        if: steps.kernel.outputs.skip == 'false'
+        run: |
+          mkdir -p /tmp/build && cd /tmp/build
+          wget -q "${{ steps.kernel.outputs.url }}" -O linux.tar.xz
+          tar -xf linux.tar.xz
+          cd linux-*
+          make defconfig
+          make -j$(nproc) bzImage
+          cp arch/x86/boot/bzImage /tmp/build/bzImage
+
+      - name: Compile Standalone BusyBox + Build Gowda OS RootFS
+        if: steps.kernel.outputs.skip == 'false'
+        run: |
+          cd /tmp/build
+          wget -q https://busybox.net/downloads/busybox-1.36.1.tar.bz2
+          tar -xf busybox-1.36.1.tar.bz2
+          cd busybox-1.36.1
+          make defconfig
+          sed -i 's/# CONFIG_STATIC is not set/CONFIG_STATIC=y/' .config
+          sed -i 's/CONFIG_TC=y/# CONFIG_TC is not set/' .config
+          make -j$(nproc)
+          make install
+
+          mkdir -p /tmp/build/gowda-rootfs
+          cd /tmp/build/gowda-rootfs
+          mkdir -p bin sbin etc/ssl/certs proc sys usr/bin usr/sbin dev tmp var/log var/spool/cron/crontabs
+          cp -a /tmp/build/busybox-1.36.1/_install/* .
+          cp /etc/ssl/certs/ca-certificates.crt etc/ssl/certs/
+          wget -q -O usr/bin/curl https://github.com/moparisthebest/static-curl/releases/latest/download/curl-amd64
+          chmod +x usr/bin/curl
+
+          cp "${{ github.workspace }}/rootfs/init" ./init
+          cp "${{ github.workspace }}/rootfs/usr/bin/gowda-update" ./usr/bin/gowda-update
+          cp "${{ github.workspace }}/rootfs/usr/bin/gowda-rollback" ./usr/bin/gowda-rollback
+          chmod +x ./init ./usr/bin/gowda-update ./usr/bin/gowda-rollback
+          echo "0 * * * * /usr/bin/gowda-update >> /var/log/gowda-update.log 2>&1" > var/spool/cron/crontabs/root
+
+          find . -print0 | cpio --null -ov --format=newc | gzip -9 > /tmp/build/initramfs.cpio.gz
+
+      - name: Build Self-Booting Disk Image & SHA-256 Manifest
+        if: steps.kernel.outputs.skip == 'false'
+        run: |
+          cd /tmp/build
+          dd if=/dev/zero of=gowda-boot.img bs=1M count=128
+          mkfs.vfat -F 32 gowda-boot.img
+          syslinux gowda-boot.img
+          mcopy -i gowda-boot.img bzImage ::/bzImage
+          mcopy -i gowda-boot.img initramfs.cpio.gz ::/initramfs.cpio.gz
+          mcopy -i gowda-boot.img "${{ github.workspace }}/syslinux.cfg" ::/syslinux.cfg
+
+          cat << MANIFEST > manifest.txt
+          OS_VERSION="${{ steps.kernel.outputs.version }}"
+          KERNEL_VERSION="${{ steps.kernel.outputs.version }}"
+          KERNEL_SHA256="$(sha256sum bzImage | awk '{print $1}')"
+          ROOTFS_SHA256="$(sha256sum initramfs.cpio.gz | awk '{print $1}')"
+          MANIFEST
+
+      - name: Publish GitHub Release
+        if: steps.kernel.outputs.skip == 'false'
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          TAG="v${{ steps.kernel.outputs.version }}"
+          gh release delete "$TAG" --yes 2>/dev/null || true
+          gh release create "$TAG" \
+            /tmp/build/bzImage \
+            /tmp/build/initramfs.cpio.gz \
+            /tmp/build/manifest.txt \
+            /tmp/build/gowda-boot.img \
+            --title "Gowda OS $TAG (Pure Linux)" \
+            --notes "Automated build of pure Gowda OS with Linux Kernel ${{ steps.kernel.outputs.version }}, standalone BusyBox, HTTPS curl, and atomic SHA-256 auto-updater."
